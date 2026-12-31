@@ -142,6 +142,8 @@ const FAR = -260;
 const DESERT_HALF = 95;       // how far off road you can go
 const MOUNTAIN_HEIGHT = 170;  // the tallest mountains in destruction mode
 const HILL_HEIGHT = 12;       // the tallest hills in the desert beside the road
+const HILL_JUMP = 16;         // how hard hilltops throw the tank upwards (going faster adds more)
+const HILL_JUMP_SPEED = 40;   // you must be going at least this fast to jump off a hill
 const CACTUS_PAY = 50;
 const LAUNCH = 45;            // how hard rocks throw the tank upwards
 const GRAVITY = 26;
@@ -525,7 +527,7 @@ try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } 
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0; loopView = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, lean: 0, hill: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, lean: 0, hill: 0, climbed: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: mode === 'race' ? { engine: 0, cannon: 0, launch: 0 } : { ...levels } };   // races are fair: no upgrades
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
   kerbs.visible = hills.visible = mode !== 'destruction'; mountains.visible = !hills.visible;
@@ -815,7 +817,15 @@ function step(dt) {
   const move = S.loop ? driveLoop(dt) : S.speed * dt;   // how far the world scrolls this frame
   S.dist += move;
   const ground = groundHeight(S.x, -move), hill = hillHeight(S.x, -move);   // -move: the world is about to scroll
-  if (!S.air && !S.loop) S.y += hill - S.hill;   // stick to the hills, even at full speed
+  if (!S.air && !S.loop) {
+    S.y += hill - S.hill;   // stick to the hills, even at full speed
+    S.climbed += Math.max(0, hill - S.hill);
+    const rise = (hillHeight(S.x, -move - 1) - hillHeight(S.x, -move + 1)) / 2;   // slope ahead
+    if (rise < .06) {   // at the top: take off if it was a real climb and the tank is fast enough
+      if (S.climbed > 2.5 && S.speed > HILL_JUMP_SPEED) launch(HILL_JUMP + S.speed * .2);
+      S.climbed = 0;
+    }
+  } else S.climbed = 0;
   S.hill = hill;
   if (S.loop) { /* driveLoop has placed the tank */ }
   else if (S.air) {
