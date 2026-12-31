@@ -140,6 +140,7 @@ const COMBO_TIME = 2.5;       // seconds to keep a combo alive
 const ROAD_HALF = 13;
 const FAR = -260;
 const DESERT_HALF = 95;       // how far off road you can go
+const MOUNTAIN_HEIGHT = 170;  // the tallest mountains in destruction mode
 const CACTUS_PAY = 50;
 const LAUNCH = 75;            // how hard rocks throw the tank upwards
 const GRAVITY = 26;
@@ -241,12 +242,70 @@ for (let z = 0; z < 28; z++) for (const x of [-13.2, 13.2]) {
   part(kerbs, BOX, 0xfff4df, .9, .3, 5.5, x, .05, 14.5 - z * 11);
 }
 
+const hills = new THREE.Group();   // hidden in destruction mode, which has mountains instead
+scene.add(hills);
 for (let i = 0; i < 16; i++) { // distant flat-topped hills
   const h = rand(14, 42), r = rand(16, 40), side = i % 2 ? 1 : -1;
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r * .75, r, h, 9), new THREE.MeshBasicMaterial({ color: pick([0xc9805a, 0xd38d62, 0xbd7555]), fog: false }));
   m.position.set(side * rand(70, 330), h / 2 - 1, rand(-330, -290));
-  scene.add(m);
+  hills.add(m);
 }
+
+// ---------- Mountains (destruction mode only) ----------
+const mountains = new THREE.Group(), peaks = [], PEAK_LOOP = 700;   // peaks wrap round after this distance
+scene.add(mountains);
+const mountainMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+mountainMat.onBeforeCompile = s => {   // thinner fog than everything else, so you can see them from far away
+  s.fragmentShader = s.fragmentShader.replace('#include <fog_fragment>',
+    'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.86, .74, .6), .62 * smoothstep(80., 620., 1. / gl_FragCoord.w));');
+};
+function buildMountain(r, h) {
+  const N = 18, RINGS = 9, a1 = rand(0, 6.28), a2 = rand(0, 6.28), rings = [], pos = [], col = [];
+  const rock = pick([0x8f5a43, 0x9c6348, 0x7f5344]), snowLine = rand(.58, .7);
+  for (let j = 0; j <= RINGS; j++) {
+    const t = j / RINGS, ring = [];   // t: 0 at the foot, 1 at the top
+    for (let i = 0; i < N; i++) {
+      const a = i / N * Math.PI * 2, ridge = .82 + .1 * Math.sin(a * 3 + a1) + .08 * Math.sin(a * 5 + a2);   // never more than 1
+      const d = r * Math.pow(1 - t, 1.25) * ridge * rand(.88, 1);
+      ring.push([Math.cos(a) * d, h * (t + (j && j < RINGS ? rand(-.035, .035) : 0)), Math.sin(a) * d]);
+    }
+    rings.push(ring);
+  }
+  const face = (...pts) => {
+    const y = (pts[0][1] + pts[1][1] + pts[2][1]) / 3 / h;
+    const c = new THREE.Color(y > snowLine + rand(-.06, .06) ? 0xfff8ee : rock).multiplyScalar(rand(.92, 1.04));
+    for (const q of pts) { pos.push(...q); col.push(c.r, c.g, c.b); }
+  };
+  for (let j = 0; j < RINGS; j++) for (let i = 0; i < N; i++) {
+    const k = (i + 1) % N, a = rings[j][i], b = rings[j][k], c = rings[j + 1][i], d = rings[j + 1][k];
+    face(a, c, b); if (j < RINGS - 1) face(b, c, d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mountainMat);
+  mountains.add(m);
+  return m;
+}
+for (const side of [-1, 1]) for (const [count, low, high] of [[8, .6, 1], [7, .25, .45]])   // giants, with smaller ones between
+  for (let i = 0; i < count; i++) {
+    const h = MOUNTAIN_HEIGHT * rand(low, high), r = Math.min(130, h * rand(.75, .95)), m = buildMountain(r, h);
+    m.position.set(side * (DESERT_HALF + 8 + r + rand(0, 25)), -1, 150 - (i + rand(0, .6)) * PEAK_LOOP / count);
+    m.userData.h = h; peaks.push(m);
+  }
+for (let i = 0; i < 13; i++) {   // the range on the horizon, which never gets closer
+  const h = MOUNTAIN_HEIGHT * rand(.55, 1);
+  buildMountain(h * .85, h).position.set((i - 6) * 85 + rand(-20, 20), -1, rand(-590, -550));
+}
+function scrollMountains(d) {
+  for (const m of peaks) {
+    const p = m.position;
+    p.z += d; if (p.z > 150) p.z -= PEAK_LOOP;
+    p.y = -1 - m.userData.h * Math.max(0, Math.min(1, (-430 - p.z) / 120));   // new ones rise up over the horizon
+  }
+}
+scrollMountains(0);
 
 const scenery = [];
 function placeScenery(s, z) {
@@ -440,7 +499,7 @@ function reset() {
   S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: mode === 'race' ? { engine: 0, cannon: 0, launch: 0 } : { ...levels } };   // races are fair: no upgrades
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
-  kerbs.visible = mode !== 'destruction';
+  kerbs.visible = hills.visible = mode !== 'destruction'; mountains.visible = !hills.visible;
   if (mode === 'race') return;   // race.js builds the track
   if (mode === 'stunt') { buildRun(); return; }
   // fill the road so there is something to hit straight away
@@ -859,6 +918,7 @@ function step(dt) {
 }
 function scroll(d) {
   dashes.position.z = (dashes.position.z + d) % 11;
+  scrollMountains(d);
   for (const s of scenery) { s.position.z += d; if (s.position.z > 35) placeScenery(s, FAR - rand(0, 20)); }
 }
 function moveParticles(dt, speed) {
