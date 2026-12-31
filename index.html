@@ -17,11 +17,7 @@
   .bar { height: 14px; background: #3b1d12; border: 2px solid #3b1d12; margin: 4px 0 10px; }
   .bar i { display: block; height: 100%; width: 100%; transform-origin: right; }
   #reload { background: #ff7a2f; }
-  #shop { position: fixed; bottom: 20px; left: 0; right: 0; display: flex; justify-content: center; gap: 10px; }
   button { font: inherit; cursor: pointer; border: 0; }
-  #shop button { background: #3b1d12; color: #fff4df; padding: 10px 16px; font-size: 18px; font-weight: 600; text-align: left; opacity: .6; }
-  #shop button.can { opacity: 1; box-shadow: inset 0 -4px 0 #ffe04a; }
-  #shop span { display: block; color: #ffe04a; }
   .pop { position: fixed; font-size: 30px; font-weight: 800; color: #ffe04a; text-shadow: 0 2px 0 #3b1d12;
     pointer-events: none; transform: translate(-50%, -50%); animation: pop .9s ease-out forwards; }
   .pop.bad { color: #ff5a3c; }
@@ -50,10 +46,19 @@
   #leave { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #3b1d12; color: #fff4df; font-size: 17px; font-weight: 600; padding: 7px 18px; opacity: .8; }
   #leave:hover { background: #ffe04a; color: #2a120a; opacity: 1; }
   #screen:not([hidden]) ~ #leave { display: none; }   /* only while driving: the other screens have their own way back */
+  #upgrades { margin-bottom: 22px; font-size: 24px; }
+  #upBank { color: #ffe04a; font-weight: 800; }
+  #upCards { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 14px; }
+  #upCards button { background: #6b3a24; color: #fff4df; width: 280px; padding: 16px; font-size: 19px; line-height: 1.4; }
+  #upCards button.can { background: #ff7a2f; color: #2a120a; }
+  #upCards button.can:hover { background: #ffe04a; }
+  #upCards b { display: block; font-size: 26px; }
+  #upCards span { display: block; }
+  #upgrades[hidden] { display: none; }
   #openStore { background: #ffe04a; color: #2a120a; font-size: 26px; font-weight: 800; padding: 10px 44px; margin: -8px 0 20px; }
   #openStore:hover { background: #fff4df; }
   #openStore[hidden], #store[hidden], #buy[hidden] { display: none; }
-  .inStore .hud, .inStore #shop, .inStore #leave { display: none; }
+  .inStore .hud, .inStore #leave { display: none; }
   #store { position: fixed; top: 0; right: 0; bottom: 0; width: 440px; background: rgba(59, 29, 18, .9); padding: 20px; display: flex; flex-direction: column; }
   #storeTop { display: flex; justify-content: space-between; align-items: baseline; font-size: 40px; font-weight: 800; line-height: 1; }
   #bank { color: #ffe04a; font-variant-numeric: tabular-nums; }
@@ -79,9 +84,6 @@
 <div class="hud" id="topLeft"><div id="money">$0</div><div id="combo"></div></div>
 <div class="hud" id="topRight">Cannon<div class="bar"><i id="reload"></i></div><div id="speed"></div></div>
 <div class="hud" id="big"></div>
-<div id="shop">
-  <button data-up="engine"></button><button data-up="cannon" id="second"></button>
-</div>
 <div id="screen">
   <h1 id="title">Motorway Nightmare</h1>
   <div id="modes">
@@ -91,6 +93,10 @@
   </div>
   <button id="openStore">Shop</button>
   <p id="text"></p>
+  <div id="upgrades" hidden>
+    <div>Your bank: <span id="upBank"></span></div>
+    <div id="upCards"><button></button><button></button></div>
+  </div>
   <div id="lobby" hidden>
     <div id="lobbyStart">
       <button id="botsBtn">Race bots</button>
@@ -415,6 +421,11 @@ function ding(notes) {
 let loopView = 0;   // 0 = normal camera, 1 = tucked in close behind the tank so it fits inside a loop
 let S, mode = 'destruction', state = 'menu', traffic = [], mines = [], shells = [], shake = 0;
 const keys = {};
+const levels = { engine: 0, cannon: 0, launch: 0 };   // upgrades you own, saved in this browser
+try {
+  const saved = JSON.parse(localStorage.getItem('mn-upgrades')) || {}, most = { engine: 6, cannon: 6, launch: 4 };
+  for (const k in levels) if (Number.isInteger(saved[k])) levels[k] = Math.max(0, Math.min(most[k], saved[k]));
+} catch {}
 const bestKey = { destruction: 'mn-best', stunt: 'mn-best-stunt' }, best = { destruction: 0, stunt: 0 };   // one record per mode
 try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } catch {}
 
@@ -422,11 +433,9 @@ function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0; loopView = 0;
   S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, boost: 0, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
-        gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: { engine: 0, cannon: 0, launch: 0 } };
+        gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: mode === 'race' ? { engine: 0, cannon: 0, launch: 0 } : { ...levels } };   // races are fair: no upgrades
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
-  $('second').dataset.up = mode === 'stunt' ? 'launch' : 'cannon';
   kerbs.visible = mode !== 'destruction';
-  $('shop').style.display = mode === 'race' ? 'none' : '';
   if (mode === 'race') return;   // race.js builds the track
   if (mode === 'stunt') { buildRun(); return; }
   // fill the road so there is something to hit straight away
@@ -647,17 +656,29 @@ function fire() {
   boom(1400, .4, .7);
 }
 
-const UPGRADES = {
-  engine: { label: 'Faster engine', base: 2000, grow: 1.8, max: 6 },
-  cannon: { label: 'Faster cannon', base: 2000, grow: 1.8, max: 6 },
-  launch: { label: 'Higher jumps', base: 5000, grow: 2, max: 4 },
+const UPGRADES = {   // bought before you drive, and kept for good
+  engine: { label: 'Faster engine', about: 'Drive faster', base: 2000, grow: 1.8, max: 6 },
+  cannon: { label: 'Faster cannon', about: 'Shoot more often', base: 2000, grow: 1.8, max: 6 },
+  launch: { label: 'Higher jumps', about: 'More time for tricks', base: 5000, grow: 2, max: 4 },
 };
-const price = k => Math.round(UPGRADES[k].base * Math.pow(UPGRADES[k].grow, S.lv[k]) / 100) * 100;
-const canBuy = k => state === 'play' && S.lv[k] < UPGRADES[k].max && S.money >= price(k);
+const CHOICES = { destruction: ['engine', 'cannon'], stunt: ['engine', 'launch'] };   // upgrades offered in each mode
+const price = k => Math.round(UPGRADES[k].base * Math.pow(UPGRADES[k].grow, levels[k]) / 100) * 100;
+const canBuy = k => levels[k] < UPGRADES[k].max && bank >= price(k);
 function buy(k) {
-  if (!canBuy(k)) return;
-  S.money -= price(k); S.lv[k]++;
+  if (state !== 'upgrade' || !canBuy(k)) return;
+  addToBank(-price(k)); levels[k]++;
+  try { localStorage.setItem('mn-upgrades', JSON.stringify(levels)); } catch {}
   ding([523, 659, 784, 1047]);
+  drawUpgrades();
+}
+function drawUpgrades() {
+  $('upBank').textContent = cash(bank);
+  document.querySelectorAll('#upCards button').forEach((b, i) => {
+    const k = CHOICES[mode][i], u = UPGRADES[k], full = levels[k] >= u.max;
+    b.innerHTML = `<b>${i + 1}. ${u.label}</b><span>${u.about}. Level ${levels[k]} of ${u.max}</span><span>${full ? 'Maxed out' : canBuy(k) ? 'Buy for ' + cash(price(k)) : `${cash(price(k))}, you need ${cash(price(k) - bank)} more`}</span>`;
+    b.classList.toggle('can', canBuy(k));
+    b.onclick = () => buy(k);
+  });
 }
 
 // ---------- Update ----------
@@ -839,11 +860,6 @@ function hud() {
   $('combo').textContent = mode === 'stunt' && S.air && S.jumpTricks ? `${S.jumpTricks} trick${S.jumpTricks > 1 ? 's' : ''}, next pays ${cash(STUNT_PAY * Math.min(STUNT_MAX, S.jumpTricks + 1) * multiplier())}` : S.combo > 1 ? `${S.combo} hit combo, x${multiplier()} money` : '';
   $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
   $('speed').textContent = Math.round((S.loop ? loopSpeed() : S.speed) * 1.4) + ' mph' + (mode === 'stunt' ? `, ${Math.floor(S.dist).toLocaleString('en-US')} m` : '');
-  document.querySelectorAll('#shop button').forEach((b, i) => {
-    const k = b.dataset.up, html = `${i + 1}. ${UPGRADES[k].label}<span>${S.lv[k] >= UPGRADES[k].max ? 'Maxed out' : cash(price(k))}</span>`;
-    if (b._html !== html) b.innerHTML = b._html = html;
-    b.classList.toggle('can', canBuy(k));
-  });
 }
 
 // ---------- Screens and input ----------
@@ -851,13 +867,13 @@ const HELP = `Click a mode, or press 1, 2 or 3.
 
 Hold W to drive faster. A and D to steer, S to slow down. Space to shoot.
 Ramps and rocks launch you into the sky. In the air: Q barrel roll, E front flip, R backflip.
-1 and 2 to buy upgrades. P to pause. M to mute.`;
+P to pause. M to mute.`;
 function show(title, text) {
   const menu = state === 'menu';
   $('title').textContent = title; $('text').textContent = text; $('screen').hidden = false;
-  $('modes').hidden = $('openStore').hidden = !menu; $('back').hidden = menu; $('lobby').hidden = state !== 'lobby';
+  $('modes').hidden = $('openStore').hidden = !menu; $('back').hidden = menu; $('lobby').hidden = state !== 'lobby'; $('upgrades').hidden = state !== 'upgrade';
   $('go').hidden = menu || state === 'lobby';
-  $('go').textContent = state === 'raceover' ? 'Race again' : 'Press W to keep driving';
+  $('go').textContent = state === 'raceover' ? 'Race again' : state === 'upgrade' ? 'Press W to drive' : 'Press W to keep driving';
 }
 function play() {
   startAudio();
@@ -866,8 +882,11 @@ function play() {
 }
 function start(m) {
   if (m === 'race') return lobby();
-  mode = m; reset(); play();
+  mode = m; state = 'upgrade'; reset();
+  show(m === 'stunt' ? 'Stunt mode' : 'Destruction mode', 'Upgrade your tank before you drive. You keep every upgrade you buy.');
+  drawUpgrades();
 }
+function drive() { reset(); play(); }   // reset again so the new upgrades count
 function menu() {
   if (typeof leaveStore === 'function') leaveStore();
   if (window.leaveRoom) { leaveRoom(); clearRace(); }
@@ -881,10 +900,9 @@ function pause() {
   const did = mode === 'stunt' ? `landed ${S.tricks} tricks over ${Math.floor(S.dist).toLocaleString('en-US')} m` : `wrecked ${S.wrecked} vehicles`;
   show('Paused', `You have earned ${cash(S.earned)} and ${did}.\nYour ${mode} mode record is ${cash(best[mode])}.`);
 }
-$('go').onclick = () => state === 'raceover' ? raceAgain() : play();
+$('go').onclick = () => state === 'raceover' ? raceAgain() : state === 'upgrade' ? drive() : play();
 $('back').onclick = $('leave').onclick = menu;
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => start(b.dataset.mode));
-document.querySelectorAll('#shop button').forEach(b => b.onclick = () => { buy(b.dataset.up); b.blur(); });
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.target.tagName === 'INPUT') return;
   if (state === 'play' && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault();
@@ -898,7 +916,8 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
   const n = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
   if (n >= 0 && state === 'menu') start(['destruction', 'stunt', 'race'][n]);
-  else if ((n === 0 || n === 1) && mode !== 'race') buy(['engine', $('second').dataset.up][n]);
+  else if ((n === 0 || n === 1) && state === 'upgrade') buy(CHOICES[mode][n]);
+  else if (state === 'upgrade' && e.code === 'KeyW') drive();
   if (e.code === 'KeyW' && state === 'raceover' && canRestart() && performance.now() - R.overAt > 1500) raceAgain();
   // W carries on after a pause; so do Space and Enter, unless a button has focus and will handle them itself
   if (state === 'paused' && (e.code === 'KeyW' || (['Space', 'Enter'].includes(e.code) && e.target.tagName !== 'BUTTON'))) { e.preventDefault(); play(); }
@@ -912,7 +931,7 @@ function frame(now) {
   const real = Math.min(.25, Math.max(0, (now - last) / 1000)), dt = Math.min(1 / 30, real); last = now;
   if (mode === 'race' && R) raceFrame(real);
   else if (state === 'play') step(dt);
-  else if (state === 'menu' || state === 'lobby') scroll(14 * dt);
+  else if (['menu', 'lobby', 'upgrade'].includes(state)) scroll(14 * dt);
   if (state !== 'paused') { moveParticles(dt, state === 'play' ? S.speed : 0); shake = Math.max(0, shake - dt * 2.4); }
   if (engineGain) {
     engineGain.gain.value = state === 'play' ? .16 : 0;
