@@ -72,7 +72,8 @@ const DESERT_HALF = 95;       // how far off road you can go
 const CACTUS_PAY = 50;
 const LAUNCH = 75;            // how hard rocks throw the tank upwards
 const GRAVITY = 26;
-const CAR_FLING = 50;         // how much faster than the tank a rammed car flies forwards
+const CAR_LIFT = 28;          // how hard a rammed car is thrown upwards
+const CAR_FLING = 40;         // how much faster than the tank a rammed car flies forwards
 const ROLL_TIME = .7;         // seconds for one barrel roll
 const ROLL_PAY = 250;
 
@@ -370,7 +371,9 @@ function wreck(c, how) {
   c.vy = big ? rand(7, 11) : rand(10, 18);
   c.v = S.speed * rand(.4, .8);
   c.spin = [rand(-6, 6), rand(-4, 4), rand(-6, 6)].map(s => big ? s * .4 : s);
-  if (how === 'ram') {   // straight ahead, tumbling nose over tail
+  if (how === 'ram') {   // up and straight ahead, tumbling nose over tail
+    c.rammed = true;
+    c.vy = CAR_LIFT * (big ? .65 : 1) * rand(.85, 1.15);
     c.v = S.speed + CAR_FLING * (big ? .6 : 1) * rand(.85, 1.15);
     c.vx = rand(-2, 2);
     c.spin = [-rand(4, 8) * (big ? .4 : 1), rand(-.6, .6), rand(-.6, .6)];
@@ -494,7 +497,7 @@ function step(dt) {
         if (c.age < 2.5) puff(p.x, .5, p.z, 5, DUST, 5, .7);
       }
       // flying wrecks knock out other cars
-      if (c.age < 1.5 && p.y < 3) for (const o of traffic)
+      if (c.age < (c.rammed ? 3 : 1.5) && p.y < 3) for (const o of traffic)
         if (!o.wreck && Math.abs(o.mesh.position.x - p.x) < 2.2 && Math.abs(o.mesh.position.z - p.z) < (o.len + c.len) / 2) wreck(o, 'blast');
     } else if (S.y < 2.5 && Math.abs(p.x - S.x) < c.w / 2 + 1.9 && Math.abs(p.z) < c.len / 2 + 3.3) wreck(c, 'ram');
   }
