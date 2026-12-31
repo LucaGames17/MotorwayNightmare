@@ -309,7 +309,7 @@ try { best = +localStorage.getItem('mn-best') || 0; } catch {}
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: -2, vx: 0, y: 0, vy: 0, air: false, flight: 0, roll: 0, rolls: 0, dist: 0, wrecked: 0,
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, rolls: 0, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: { engine: 0, cannon: 0 } };
   // fill the road so there is something to hit straight away
   LANES.forEach((_, i) => { for (let z = LANES[i][0] === S.x ? -30 : -45 - rand(0, 40); z > FAR + 40; z -= rand(35, 80)) addVehicle(i, z); });
@@ -402,7 +402,7 @@ function smashCactus(s) {
   boom(1600, .25, .5);
 }
 function launch() {
-  S.air = true; S.vy = LAUNCH; S.flight = 0;
+  S.air = true; S.vy = LAUNCH;
   popup('Launched! Press Q to roll', new THREE.Vector3(S.x, 4, 0));
   puff(S.x, 1, -2, 50, [0xb06a43, 0xc07a4c, 0xe8b678], 16, .9);
   shake = 1.3; boom(900, .8, 1);
@@ -460,7 +460,7 @@ function step(dt) {
       earn(ROLL_PAY, new THREE.Vector3(S.x, S.y + 4, 0));
       ding([784, 1175]);
     }
-    S.flight += dt; S.vy -= GRAVITY * dt; S.y += S.vy * dt;
+    S.vy -= GRAVITY * dt; S.y += S.vy * dt;
     if (S.vy < 0 && S.y <= ground) { S.y = ground; land(); }
   } else S.y += (ground - S.y) * Math.min(1, dt * 10);
   S.dist += S.speed * dt;
@@ -538,13 +538,9 @@ function step(dt) {
   tank.rotation.y = -S.vx * .012;
   tank.rotation.z = -S.vx * .003 - (S.roll > 0 ? (1 - S.roll / ROLL_TIME) * Math.PI * 2 : 0);
   tank.position.y = S.y + (calm || S.air ? 0 : Math.sin(S.dist * .7) * (offRoad ? .1 : .03));
-  if (S.air) tank.rotation.x = calm ? 0 : S.flight / (2 * LAUNCH / GRAVITY) * Math.PI * 6;   // three backflips
-  else {
-    const slope = Math.atan((groundHeight(S.x, -2.5) - groundHeight(S.x, 2.5)) / 5);
-    tank.rotation.x %= Math.PI * 2;
-    if (tank.rotation.x > Math.PI) tank.rotation.x -= Math.PI * 2;
-    tank.rotation.x += (slope - tank.rotation.x) * Math.min(1, dt * 8);
-  }
+  // tilt with the dunes on the ground, stay level in the air
+  const slope = S.air ? 0 : Math.atan((groundHeight(S.x, -2.5) - groundHeight(S.x, 2.5)) / 5);
+  tank.rotation.x += (slope - tank.rotation.x) * Math.min(1, dt * 8);
   turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
 
   scroll(S.speed * dt);
