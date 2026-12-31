@@ -47,6 +47,9 @@
   #codeBox::placeholder { text-transform: none; color: #7a5a48; }
   #roomCode { font-size: 84px; line-height: 1; font-weight: 800; letter-spacing: .12em; margin: -8px -.12em 16px 0; color: #ffe04a; user-select: text; }
   #big { top: 24%; left: 0; right: 0; text-align: center; font-size: clamp(60px, 11vw, 130px); font-weight: 800; color: #ffe04a; }
+  #leave { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #3b1d12; color: #fff4df; font-size: 17px; font-weight: 600; padding: 7px 18px; opacity: .8; }
+  #leave:hover { background: #ffe04a; color: #2a120a; opacity: 1; }
+  #screen:not([hidden]) ~ #leave { display: none; }   /* only while driving: the other screens have their own way back */
   @media (max-width: 560px) { #modes { grid-template-columns: minmax(0, 320px); } }
   @media (max-height: 620px) { #screen h1 { font-size: clamp(36px, 7vw, 64px); margin-bottom: 10px; } #screen p { font-size: 18px; margin-bottom: 14px; } #modes button { padding: 12px; font-size: 16px; } }
   button:focus-visible { outline: 3px solid #fff4df; outline-offset: 3px; }
@@ -82,6 +85,7 @@
   <button id="go" hidden>Press W to keep driving</button>
   <button id="back" hidden>Change mode</button>
 </div>
+<button id="leave">Leave</button>
 
 <script src="three.min.js"></script>
 <script>
@@ -834,7 +838,7 @@ function pause() {
   show('Paused', `You have earned ${cash(S.earned)} and ${did}.\nYour ${mode} mode record is ${cash(best[mode])}.`);
 }
 $('go').onclick = () => state === 'raceover' ? raceAgain() : play();
-$('back').onclick = menu;
+$('back').onclick = $('leave').onclick = menu;
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => start(b.dataset.mode));
 document.querySelectorAll('#shop button').forEach(b => b.onclick = () => { buy(b.dataset.up); b.blur(); });
 addEventListener('keydown', e => {
