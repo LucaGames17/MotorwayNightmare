@@ -3,6 +3,10 @@
 
 // ---------- Things to tweak ----------
 const RACE_LENGTH = 3000;
+const LIVES = 15;                      // ramming, shells, mines and traps each cost one
+const SAFE_TIME = 1.2;                 // seconds you can't be hurt again after losing a life
+const BOT_RELOAD = [4, 9];             // seconds between a bot's shots (shortest, longest)
+const RAM_TIME = 3;                    // seconds before you can hurt the same tank by ramming it again
 const ROW_GAP = 55;                    // distance between things on the track
 const BOOST_SPEED = 78;
 const PAD_BOOST = 1.3;                 // seconds of boost from a boost pad
@@ -24,7 +28,7 @@ try { bestTime = +localStorage.getItem('mn-best-race') || 0; } catch {}
 const ordinal = n => ['1st', '2nd', '3rd', '4th'][n - 1];
 const clock = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 
-// Everyone builds the same track and the same bots from the same seed, so neither has to be sent
+// Everyone builds the same track from the same seed, so it doesn't have to be sent
 function seeded(seed) {
   return () => {
     seed = seed + 0x6d2b79f5 | 0;
@@ -82,47 +86,146 @@ function addFinish(z) {
 }
 
 // ---------- Bots ----------
-// Drives a bot down the whole track in advance and records it, 15 samples a second
-function driveBot(seed, slot, items, skill) {
-  const rng = seeded(seed + slot * 7919), dt = 1 / 60, samples = [];
-  const rows = [...new Set(items.filter(i => i.kind !== 'finish').map(i => i.d))].map(d => items.filter(i => i.d === d));
-  let d = 0, x = GRID[slot], vx = 0, y = 0, vy = 0, air = false, speed = 34, boost = 0, row = 0, planned = -1, goal = x, finish = null;
-  for (let n = 0; n < 60 * 400; n++) {
-    const target = boost > 0 ? BOOST_SPEED : 48.3 * skill;
-    speed += (target - speed) * Math.min(1, dt * (boost > 0 ? 5 : 1.6));
-    boost -= dt; d += speed * dt;
-    while (row < rows.length && rows[row][0].d < d - 4) row++;
-    if (row < rows.length && planned !== row && rows[row][0].d - d < 60) {   // choose a way through the next row
-      planned = row;
-      if (rng() > BOT_MISTAKES) {
-        let bestCost = Infinity;
-        for (let c = -10; c <= 10; c++) {
-          let cost = Math.abs(c - x) + rng();
-          for (const i of rows[row]) {
-            const off = Math.abs(i.x - c);
-            if ((i.kind === 'mine' || i.kind === 'trap') && off < 3.4) cost += 100;
-            if (i.kind === 'boost' && off < 2.5) cost -= 14;
-            if (i.kind === 'ramp' && off < 3) cost -= 4;
-          }
-          if (cost < bestCost) { bestCost = cost; goal = c; }
+// Bots are driven live by whoever made the room (or by you, when you play alone)
+function driveBot(r, dt) {
+  if (r.out !== null) return;
+  if (r.d > RACE_LENGTH + 60) { r.v = 0; return; }
+  const target = r.boost > 0 ? BOOST_SPEED : 48.3 * r.skill;
+  r.v += (target - r.v) * Math.min(1, dt * (r.boost > 0 ? 5 : 1.6));
+  r.boost -= dt; r.d += r.v * dt; r.reload -= dt; r.chase -= dt;
+  while (r.row < R.rows.length && R.rows[r.row][0].d < r.d - 4) r.row++;
+  const row = R.rows[r.row];
+  if (row && r.planned !== r.row && row[0].d - r.d < 60) {   // choose a way through the next row
+    r.planned = r.row;
+    if (Math.random() > BOT_MISTAKES) {
+      let bestCost = Infinity;
+      for (let c = -10; c <= 10; c++) {
+        let cost = Math.abs(c - r.x) + Math.random();
+        for (const i of row) {
+          const off = Math.abs(i.x - c);
+          if ((i.kind === 'mine' || i.kind === 'trap') && off < 3.4) cost += 100;
+          if (i.kind === 'boost' && off < 2.5) cost -= 14;
+          if (i.kind === 'ramp' && off < 3) cost -= 4;
         }
+        if (cost < bestCost) { bestCost = cost; r.goal = c; }
       }
     }
-    vx += (Math.max(-19, Math.min(19, (goal - x) * 5)) - vx) * Math.min(1, dt * 9);
-    x += vx * dt;
-    if (air) { vy -= GRAVITY * dt; y += vy * dt; if (y <= 0) { y = 0; air = false; } }
-    else if (row < rows.length) for (const i of rows[row]) {
-      const off = Math.abs(i.x - x), along = d - i.d;
-      if (i.hitBy === slot) continue;
-      if (i.kind === 'ramp' && off < 4.5 && along > 0 && along < 5) { air = true; vy = RAMPS[i.size].power; y = 2; }
-      else if (i.kind === 'boost' && off < 3.7 && Math.abs(along) < 4) boost = PAD_BOOST;
-      else if ((i.kind === 'mine' || i.kind === 'trap') && off < 2.7 && Math.abs(along) < 3.6) { speed *= .45; boost = 0; i.hitBy = slot; }
-    }
-    if (n % 4 === 0) samples.push([d, x, y, vx]);
-    if (finish === null && d >= RACE_LENGTH) finish = n * dt;
-    if (finish !== null && n * dt > finish + 2) break;
   }
-  return { samples, finish };
+  for (const o of R.racers) {   // swerve into tanks alongside, and shoot tanks ahead
+    if (o === r || !racing(o) || R.clock < 3) continue;
+    const ahead = o.d - r.d, off = Math.abs(o.x - r.x);
+    if (Math.abs(ahead) < 5 && off < 8 && r.chase < -4 && Math.random() < dt * .3) { r.chase = .6; r.chaseX = o.x; }
+    if (ahead > 10 && ahead < 70 && off < 2 && r.y < 1 && o.y < 2 && r.reload <= 0) { r.reload = rand(...BOT_RELOAD); raceFire(r); }
+  }
+  const goal = r.chase > 0 ? r.chaseX : r.goal;
+  r.vx += (Math.max(-19, Math.min(19, (goal - r.x) * 5)) - r.vx) * Math.min(1, dt * 9);
+  r.x = Math.max(-11, Math.min(11, r.x + r.vx * dt));
+  if (r.air) { r.vy -= GRAVITY * dt; r.y += r.vy * dt; if (r.y <= 0) { r.y = 0; r.air = false; } }
+  else if (row) for (const i of row) {
+    const off = Math.abs(i.x - r.x), along = r.d - i.d;
+    if (i.kind === 'ramp' && off < 4.5 && along > 0 && along < 5) { r.air = true; r.vy = RAMPS[i.size].power; r.y = 2; }
+    else if (i.kind === 'boost' && off < 3.7 && Math.abs(along) < 4) r.boost = PAD_BOOST;
+    else if ((i.kind === 'mine' || i.kind === 'trap') && off < 2.7 && Math.abs(along) < 3.6 && !r.hits.has(i)) { r.hits.add(i); r.v *= .45; loseLife(r, 'danger', 0); }
+  }
+  if (r.finish === null && r.d >= RACE_LENGTH) r.finish = R.clock;
+}
+
+// ---------- Hitting each other ----------
+const racing = r => r.finish === null && r.out === null && !away(r);
+const ours = r => r.kind === 'me' || (r.kind === 'bot' && R.driveBots);   // does this computer decide what happens to it?
+function readMe() { Object.assign(R.me, { d: S.dist, x: S.x, y: S.y, v: S.speed, vx: S.vx }); }
+
+function loseLife(r, how, push) {   // push = which way it gets knocked, -1 or 1
+  if (!racing(r) || r.safe > 0 || R.clock < 0) return;
+  r.lives--; r.safe = SAFE_TIME;
+  const slow = { shot: .5, ram: .8, danger: 1 }[how];
+  if (r.kind === 'me') {
+    S.speed *= slow; S.vx += push * 24; S.boost = 0; shake = 1.4;
+    popup(`Hit! ${r.lives} ${r.lives === 1 ? 'life' : 'lives'} left`, new THREE.Vector3(S.x, S.y + 4, 0), true);
+    boom(800, .6, .9);
+    if (r.lives <= 0) { r.out = R.clock; explode(r); raceOver(); }
+  } else {
+    r.v *= slow; r.vx += push * 24; r.boost = 0;
+    sparks(r);
+    if (r.lives <= 0) { r.out = R.clock; explode(r); }
+  }
+  drawLives(r);
+}
+function hit(r, how, push) {   // one of our tanks hit this one
+  sparks(r);
+  if (ours(r)) loseLife(r, how, push);
+  else if (room) {
+    const msg = { t: 'hit', to: r.slot, how, push };
+    room.host ? tell(room.conns.get(r.slot), msg) : send(msg);
+  }
+}
+const nearby = r => Math.abs(S.dist - r.d) < 200;
+function sparks(r) { if (nearby(r)) { puff(r.x, r.y + 1.5, S.dist - r.d, 16, FIRE, 10, .6); boom(1500, .3, .4); } }
+function explode(r) { if (nearby(r)) { puff(r.x, r.y + 1.5, S.dist - r.d, 90, FIRE, 20, 1.3); boom(500, 1, 1); } }
+
+function ram(a, dt) {   // a is one of our tanks: bump it off anything it touches
+  if (!racing(a)) return;
+  for (const b of R.racers) {
+    if (b === a || !racing(b)) continue;
+    const dx = b.x - a.x, ahead = b.d - a.d;
+    if (Math.abs(dx) > 4.1 || Math.abs(ahead) > 6.2 || Math.abs(b.y - a.y) > 2) continue;
+    const side = Math.sign(dx) || (a.slot < b.slot ? -1 : 1);
+    // whoever drives into the back or side of the other one does the damage
+    const attacking = (ahead > 2.5 && a.v > b.v + 4) || (Math.abs(ahead) <= 5 && a.vx * side > 5);
+    a.x = Math.max(-11, Math.min(11, a.x - side * (4.1 - Math.abs(dx)) * Math.min(1, dt * 7)));
+    if (attacking && !(a.bumped[b.slot] > R.clock)) {
+      a.bumped[b.slot] = R.clock + RAM_TIME;
+      a.v *= .92; a.vx = -side * 8;
+      if (a.kind === 'me') { shake = Math.max(shake, .8); if (b.safe <= 0) popup('Rammed ' + RACERS[b.slot].name + '!', new THREE.Vector3(b.x, 4, S.dist - b.d)); }
+      hit(b, 'ram', side);
+    }
+  }
+}
+
+function raceFire(r) {   // shells that belong to our tanks do damage; everyone else's are just for show
+  const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: 0xffe89a }));
+  mesh.scale.set(.32, .32, 1.1);
+  scene.add(mesh);
+  R.shells.push({ mesh, by: r, live: ours(r), d: r.d + 5.5, x: r.x, y: r.y + 2, v: r.v + 170, vy: -r.y * 1.7, left: 230 });
+  if (nearby(r)) { puff(r.x, r.y + 2.3, S.dist - r.d - 5.6, 12, FIRE, 6, .45); boom(1400, .4, r.kind === 'me' ? .7 : .3); }
+  if (ours(r) && room && R.online) send({ t: 'shot', slot: r.slot });
+}
+function moveShells(dt) {
+  for (const s of R.shells) {
+    const from = s.d;
+    s.d += s.v * dt; s.y += s.vy * dt; s.left -= 170 * dt;
+    let target = null, at = Infinity;   // hit the nearest thing on the way
+    for (const r of R.racers) if (r !== s.by && racing(r) && Math.abs(r.x - s.x) < 2.6 && Math.abs(s.y - r.y - 1.2) < 2.6 && r.d + 3.4 > from && r.d - 3.4 < s.d && r.d < at) { target = r; at = r.d; }
+    if (s.by.kind === 'me' && s.y < 4.5) for (const m of mines) {
+      const d = S.dist - m.mesh.position.z;
+      if (m.lamp && !m.dead && Math.abs(m.mesh.position.x - s.x) < 1.7 && d + 1 > from && d - 4 < s.d && d < at) { target = m; at = d; }
+    }
+    if (target) {
+      s.gone = true;
+      if (target.mesh && target.lamp) popMine(target, false);
+      else if (s.live) {
+        if (s.by.kind === 'me') popup('Hit ' + RACERS[target.slot].name + '!', new THREE.Vector3(target.x, target.y + 4, S.dist - target.d));
+        hit(target, 'shot', 0);
+      } else sparks(target);
+    } else if (s.y < .2 || s.left < 0) s.gone = true;
+    s.mesh.position.set(s.x, s.y, S.dist - s.d);
+  }
+  R.shells = R.shells.filter(s => { if (s.gone) scene.remove(s.mesh); return !s.gone; });
+}
+function drawLives(r) {   // the number floating over each tank
+  if (!r.label) return;
+  const c = r.label.material.map.image, g = c.getContext('2d');
+  g.clearRect(0, 0, 160, 64);
+  g.font = '800 46px "Avenir Next Condensed", "Arial Narrow", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 9; g.strokeStyle = '#3b1d12'; g.lineJoin = 'round'; g.fillStyle = r.lives > 5 ? '#fff4df' : '#ff6a4a';
+  g.strokeText('\u2665 ' + r.lives, 80, 34); g.fillText('\u2665 ' + r.lives, 80, 34);
+  r.label.material.map.needsUpdate = true;
+}
+function addLabel(r) {
+  const c = document.createElement('canvas'); c.width = 160; c.height = 64;
+  r.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), fog: false }));
+  r.label.scale.set(4.5, 1.8, 1); scene.add(r.label);
+  drawLives(r);
 }
 
 // ---------- Racers ----------
@@ -138,7 +241,14 @@ function paint(group, slot) {
   });
 }
 function clearRace() {
-  if (R) for (const r of R.racers) if (r.mesh) scene.remove(r.mesh);
+  if (R) {
+    for (const r of R.racers) {
+      if (r.mesh) scene.remove(r.mesh);
+      if (r.label) { scene.remove(r.label); r.label.material.map.dispose(); r.label.material.dispose(); }
+    }
+    for (const s of R.shells) scene.remove(s.mesh);
+  }
+  tank.visible = true;
   R = null;
   paint(tank, 0);
   $('big').textContent = '';
@@ -147,12 +257,12 @@ function beginRace(seed, friends, me, online) {   // friends = the slots taken b
   clearRace();
   mode = 'race';
   const items = planRace(seed);
-  R = { items, next: 0, online, clock: -3.5, t0: performance.now() + 3500, sent: 0, shown: 0, beep: 4, overAt: 0, racers: [] };
+  R = { items, rows: [...new Set(items.filter(i => i.kind !== 'finish').map(i => i.d))].map(d => items.filter(i => i.d === d)), shells: [], driveBots: !online || me === 0, next: 0, online, clock: -3.5, t0: performance.now() + 3500, sent: 0, shown: 0, beep: 4, overAt: 0, racers: [] };
   RACERS.forEach((_, slot) => {
-    const r = { slot, d: 0, x: GRID[slot], y: 0, rx: 0, rz: 0, v: 0, finish: null, kind: slot === me ? 'me' : friends.includes(slot) ? 'friend' : 'bot' };
-    if (r.kind === 'bot') r.bot = driveBot(seed, slot, items, BOT_SKILL[slot - 1] || 1);
-    if (r.kind === 'friend') { r.at = performance.now(); r.last = { d: 0, x: r.x, y: 0, rx: 0, rz: 0, v: 0 }; }
-    if (r.kind !== 'me') { r.mesh = tank.clone(true); paint(r.mesh, slot); r.mesh.rotation.set(0, 0, 0); r.mesh.position.set(r.x, 0, 0); scene.add(r.mesh); }
+    const r = { slot, d: 0, x: GRID[slot], y: 0, rx: 0, rz: 0, v: 0, vx: 0, finish: null, out: null, lives: LIVES, safe: 0, bumped: {}, kind: slot === me ? 'me' : friends.includes(slot) ? 'friend' : 'bot' };
+    if (r.kind === 'bot') Object.assign(r, { v: 34, vy: 0, air: false, boost: 0, row: 0, planned: -1, goal: r.x, hits: new Set(), chase: 0, chaseX: 0, reload: rand(...BOT_RELOAD), skill: (BOT_SKILL[slot - 1] || 1) * rand(.98, 1.02) });
+    if (r.kind !== 'me') { r.at = performance.now(); r.last = { d: 0, x: r.x, y: 0, rx: 0, rz: 0, v: 0 }; }
+    if (r.kind !== 'me') { r.mesh = tank.clone(true); paint(r.mesh, slot); r.mesh.rotation.set(0, 0, 0); r.mesh.position.set(r.x, 0, 0); scene.add(r.mesh); addLabel(r); }
     else R.me = r;
     R.racers.push(r);
   });
@@ -162,9 +272,9 @@ function beginRace(seed, friends, me, online) {   // friends = the slots taken b
   buildRace();
   play();
 }
-function order() {
-  return [...R.racers].sort((a, b) =>
-    a.finish !== null && b.finish !== null ? a.finish - b.finish : a.finish !== null ? -1 : b.finish !== null ? 1 : b.d - a.d);
+function order() {   // finished first, then still racing, then out of lives
+  const group = r => r.finish !== null ? 0 : r.out === null ? 1 : 2;
+  return [...R.racers].sort((a, b) => group(a) - group(b) || (a.finish !== null ? a.finish - b.finish : b.d - a.d));
 }
 const away = r => r.kind === 'friend' && (r.left || performance.now() - r.at > 8000);
 
@@ -175,29 +285,38 @@ function raceFrame(real) {
     if (R.clock >= 0) {
       // small steps, so a slow computer doesn't mean a slow tank
       const n = Math.max(1, Math.ceil(real * 30));
-      for (let i = 0; i < n && state === 'play'; i++) step(real / n);
-      if (state === 'play') { R.me.d = S.dist; if (S.dist >= RACE_LENGTH) finishRace(); }
+      for (let i = 0; i < n && state === 'play'; i++) {
+        step(real / n); readMe();
+        ram(R.me, real / n);
+        S.x = R.me.x; S.vx = R.me.vx; if (state === 'play') S.speed = R.me.v;
+      }
+      if (state === 'play' && S.dist >= RACE_LENGTH) finishRace();
     }
     const left = Math.ceil(-R.clock);
     $('big').textContent = R.clock < 0 ? (left > 3 ? `You are ${RACERS[R.me.slot].name}` : left) : R.clock < .8 ? 'Go!' : '';
     if (left < R.beep && left >= 0) { R.beep = left; ding(left ? [523] : [1047]); }
   } else $('big').textContent = '';
 
+  if (R.clock >= 0 && (R.online || state !== 'paused')) {
+    if (R.driveBots) for (let n = Math.ceil(real * 60), i = 0; i < n; i++)
+      for (const r of R.racers) if (r.kind === 'bot') { driveBot(r, real / n); ram(r, real / n); }
+    moveShells(real);
+    for (const r of R.racers) r.safe -= real;
+  }
+  const blink = r => r.safe > 0 && Math.floor(r.safe * 12) % 2 === 1;
+  tank.visible = R.me.out === null && !blink(R.me);
   for (const r of R.racers) {
     if (r.kind === 'me') continue;
-    if (r.kind === 'bot') {
-      const at = Math.max(0, R.clock) * 15, i = Math.min(Math.floor(at), r.bot.samples.length - 2), f = Math.min(1, at - i);
-      const a = r.bot.samples[i], b = r.bot.samples[i + 1], mid = k => a[k] + (b[k] - a[k]) * f;
-      r.d = mid(0); r.x = mid(1); r.y = mid(2); r.vx = mid(3);
-      if (r.finish === null && R.clock >= r.bot.finish) r.finish = r.bot.finish;
-    } else {
+    if (!ours(r)) {
       const l = r.last, ago = Math.min(.5, (performance.now() - r.at) / 1000), k = Math.min(1, real * 12);
       r.d += l.v * real; r.d += (l.d + l.v * ago - r.d) * k;
-      r.x += (l.x - r.x) * k; r.y += (l.y - r.y) * k;
+      r.x += (l.x - r.x) * k; r.y += (l.y - r.y) * k; r.v = l.v;
       for (const q of ['rx', 'rz']) r[q] = Math.abs(l[q] - r[q]) > 3 ? l[q] : r[q] + (l[q] - r[q]) * k;
     }
     const z = S.dist - r.d;
-    r.mesh.visible = z > FAR && z < 30 && !away(r);
+    const seen = z > FAR && z < 30 && !away(r) && r.out === null;
+    r.mesh.visible = seen && !blink(r); r.label.visible = seen && z > -120;
+    r.label.position.set(r.x, r.y + 4.6, z);
     r.mesh.position.set(r.x, r.y, z);
     r.mesh.rotation.set(r.rx, -(r.vx || 0) * .012, r.rz);
   }
@@ -206,31 +325,37 @@ function raceFrame(real) {
   if (room && R.online && R.sent > 1 / 15) {
     R.sent = 0;
     const turned = v => Math.round(v * 100) / 100;
-    send({ t: 's', slot: R.me.slot, d: turned(S.dist), x: turned(S.x), y: turned(S.y), rx: turned(tank.rotation.x), rz: turned(tank.rotation.z), v: state === 'play' && R.clock > 0 ? turned(S.speed) : 0, f: R.me.finish });
+    const report = (r, rx, rz, v) => send({ t: 's', slot: r.slot, d: turned(r.d), x: turned(r.x), y: turned(r.y), rx: turned(rx), rz: turned(rz), v: turned(v), f: r.finish, l: r.lives, o: r.out });
+    readMe();
+    report(R.me, tank.rotation.x, tank.rotation.z, state === 'play' && R.clock > 0 ? S.speed : 0);
+    if (room.host) for (const r of R.racers) if (r.kind === 'bot') report(r, 0, 0, R.clock > 0 ? r.v : 0);
   }
   R.shown += real;
   if (state === 'raceover' && R.shown > .25) { R.shown = 0; showResults(); }
 }
 function finishRace() {
-  R.me.finish = R.clock; R.me.d = S.dist; R.overAt = performance.now();
+  R.me.finish = R.clock; R.me.d = S.dist;
   R.record = !bestTime || R.clock < bestTime;
   if (R.record) { bestTime = R.clock; try { localStorage.setItem('mn-best-race', bestTime); } catch {} }
-  state = 'raceover';
   ding([523, 659, 784, 1047, 1319]);
+  raceOver();
+}
+function raceOver() {
+  state = 'raceover'; R.overAt = performance.now();
   showResults();
 }
 function showResults() {
   const list = order(), place = list.indexOf(R.me) + 1;
   const lines = list.map((r, i) => {
     const who = RACERS[r.slot].name + { me: ' (you)', bot: ' (bot)', friend: '' }[r.kind];
-    return `${ordinal(i + 1)}: ${who}, ${r.finish !== null ? clock(r.finish) : away(r) ? 'left the race' : 'still racing'}`;
+    return `${ordinal(i + 1)}: ${who}, ${r.finish !== null ? clock(r.finish) : r.out !== null ? 'out of lives' : away(r) ? 'left the race' : 'still racing'}${r.finish !== null || racing(r) ? `, ${r.lives} ${r.lives === 1 ? 'life' : 'lives'} left` : ''}`;
   });
-  const busy = R.racers.some(r => r.kind === 'friend' && r.finish === null && !away(r));
-  let note = R.record ? 'That is your best time!' : `Your best time is ${clock(bestTime)}.`;
+  const busy = R.racers.some(r => r.kind === 'friend' && racing(r));
+  let note = R.record ? 'That is your best time!' : bestTime ? `Your best time is ${clock(bestTime)}.` : '';
   if (R.online && !room) note += '\nThe room has closed.';
   else if (room && !room.host) note += '\nWaiting for the person who made the room to start another race.';
   else if (busy) note += '\nYou can race again when your friends finish.';
-  show(place === 1 ? 'You win!' : `You came ${ordinal(place)}`, lines.join('\n') + '\n\n' + note);
+  show(R.me.out !== null ? 'You are out!' : place === 1 ? 'You win!' : `You came ${ordinal(place)}`, lines.join('\n') + '\n\n' + note);
   $('go').hidden = room ? !room.host || busy : false;
 }
 const canRestart = () => state === 'raceover' && !$('go').hidden;
@@ -244,7 +369,7 @@ function racePause() {
 function raceHud() {
   if (!R) return;
   $('money').textContent = `${ordinal(order().indexOf(R.me) + 1)} of ${R.racers.length}`;
-  $('combo').textContent = clock(Math.max(0, R.me.finish !== null ? R.me.finish : R.clock)) + (S.boost > 0 ? ', boost!' : '');
+  $('combo').textContent = clock(Math.max(0, R.me.finish !== null ? R.me.finish : R.clock)) + `, ${R.me.lives} ${R.me.lives === 1 ? 'life' : 'lives'}` + (S.boost > 0 ? ', boost!' : '');
   $('speed').textContent = `${R.clock < 0 ? 0 : Math.round(S.speed * 1.4)} mph, ${Math.max(0, Math.ceil(RACE_LENGTH - S.dist)).toLocaleString('en-US')} m to go`;
 }
 
@@ -260,7 +385,7 @@ function drawLobby(message) {
   if (state !== 'lobby') return;
   $('lobbyStart').hidden = !!room; $('lobbyRoom').hidden = !room || !room.ready;
   if (!room || !room.ready) {
-    $('text').textContent = message || 'First tank to the finish wins. Blue pads and air tricks give you a boost. Mines and traps slow you down.\n\nMake a room to race friends, or join theirs with a code. Bots fill any empty places.';
+    $('text').textContent = message || `First tank to the finish wins. Blue pads and air tricks give you a boost.\nYou have ${LIVES} lives. Ram other tanks or shoot them with Space. Getting hit, mines and traps each cost a life.\n\nMake a room to race friends, or join theirs with a code. Bots fill any empty places.`;
     return;
   }
   $('roomCode').textContent = room.code;
@@ -296,10 +421,21 @@ function send(msg) {   // from the host this goes to everyone, otherwise to the 
 const number = (v, lo, hi) => typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0;
 function friendMoved(slot, m) {   // never trust what arrives: keep every number in a sensible range
   const r = R && R.online && R.racers[slot];
-  if (!r || r.kind !== 'friend') return;
+  if (!r || ours(r)) return;
   r.at = performance.now(); r.left = false;
   r.last = { d: number(m.d, 0, RACE_LENGTH + 500), x: number(m.x, -12, 12), y: number(m.y, 0, 200), rx: number(m.rx, -10, 10), rz: number(m.rz, -10, 10), v: number(m.v, 0, 150) };
+  const lives = Math.round(number(m.l, 0, LIVES));
+  if (lives < r.lives) { r.lives = lives; r.safe = SAFE_TIME; drawLives(r); }
+  if (r.out === null && typeof m.o === 'number') { r.out = number(m.o, 0, 3600); explode(r); }
   if (r.finish === null && typeof m.f === 'number' && m.f > 0) r.finish = number(m.f, 1, 3600);
+}
+function friendHit(m) {   // someone says they hit one of our tanks
+  const r = R && R.online && R.racers[m.to];
+  if (r && ours(r) && (m.how === 'shot' || m.how === 'ram')) loseLife(r, m.how, Math.sign(number(m.push, -1, 1)));
+}
+function friendShot(slot) {
+  const r = R && R.online && R.racers[slot];
+  if (r && !ours(r) && racing(r) && R.shells.length < 60) raceFire(r);
 }
 function friendLeft(slot) {
   const r = R && R.online && R.racers[slot];
@@ -331,8 +467,9 @@ async function hostRoom() {
     if (room !== mine || !slot) { tell(conn, { t: 'full' }); setTimeout(() => conn.close(), 500); return; }
     mine.conns.set(slot, conn);
     conn.on('data', m => {
-      if (room !== mine || !m || m.t !== 's') return;
-      friendMoved(slot, m);
+      if (room !== mine || !m) return;
+      if (m.t === 'hit') { mine.conns.has(m.to) ? tell(mine.conns.get(m.to), m) : friendHit(m); return; }
+      if (m.t === 's') friendMoved(slot, m); else if (m.t === 'shot') friendShot(slot); else return;
       for (const [other, c] of mine.conns) if (other !== slot) tell(c, { ...m, slot });
     });
     conn.on('close', () => {
@@ -374,11 +511,14 @@ async function joinRoom(code) {
       else if (m.t === 'lobby' && [1, 2, 3].includes(m.slot)) { mine.slot = m.slot; mine.players = slots; mine.ready = true; drawLobby(); }
       else if (m.t === 'start' && mine.ready && typeof m.seed === 'number') beginRace(m.seed | 0, slots, mine.slot, true);
       else if (m.t === 's') friendMoved(m.slot, m);
+      else if (m.t === 'shot') friendShot(m.slot);
+      else if (m.t === 'hit') friendHit(m);
       else if (m.t === 'left') friendLeft(m.slot);
     });
     conn.on('close', () => {
       if (room !== mine) return;
       if (R && R.online) for (const r of R.racers) if (r.kind === 'friend') r.left = true;
+      if (R) R.driveBots = true;   // nobody else is driving the bots now
       roomFailed('The room has closed.');
     });
   });

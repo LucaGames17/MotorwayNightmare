@@ -64,7 +64,7 @@
   <div id="modes">
     <button data-mode="destruction"><b>1. Destruction mode</b>Smash cars for money. Watch out for mines and steel traps.</button>
     <button data-mode="stunt"><b>2. Stunt mode</b>An endless run of jumps and loop-the-loops. Do tricks in the air for big money.</button>
-    <button data-mode="race"><b>3. Race mode</b>Race your friends online. Bots fill any empty places.</button>
+    <button data-mode="race"><b>3. Race mode</b>Race and battle your friends online with 15 lives. Bots fill empty places.</button>
   </div>
   <p id="text"></p>
   <div id="lobby" hidden>
@@ -544,7 +544,8 @@ function popMine(m, hurt) {
   if (hurt) {
     S.combo = 0;   // the tank can't be destroyed, it just slows down and loses the combo
     shake = 1.6; S.speed *= mode === 'race' ? .45 : .6; S.boost = 0;
-    popup(mode === 'race' ? 'Slowed down!' : 'Combo lost', new THREE.Vector3(p.x, 3, p.z), true);
+    if (mode === 'race') { readMe(); loseLife(R.me, 'danger', 0); }
+    else popup('Combo lost', new THREE.Vector3(p.x, 3, p.z), true);
   } else { shake = Math.max(shake, .5); earn(50, new THREE.Vector3(p.x, 2, p.z)); }
 }
 
@@ -590,6 +591,7 @@ function land() {
 const reloadTime = () => .8 * Math.pow(.78, S.lv.cannon);
 function fire() {
   S.reload = reloadTime();
+  if (mode === 'race') { readMe(); shake = Math.max(shake, .3); return raceFire(R.me); }
   const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: 0xffe89a }));
   mesh.scale.set(.32, .32, 1.1);
   mesh.position.set(S.x, S.y + 2, -5.5);
