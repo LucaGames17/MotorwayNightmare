@@ -141,6 +141,7 @@ const ROAD_HALF = 13;
 const FAR = -260;
 const DESERT_HALF = 95;       // how far off road you can go
 const MOUNTAIN_HEIGHT = 170;  // the tallest mountains in destruction mode
+const HILL_HEIGHT = 12;       // the tallest hills in the desert beside the road
 const CACTUS_PAY = 50;
 const LAUNCH = 45;            // how hard rocks throw the tank upwards
 const GRAVITY = 26;
@@ -307,15 +308,54 @@ function scrollMountains(d) {
 }
 scrollMountains(0);
 
+// ---------- Rolling hills beside the road ----------
+const HILL_LOOP = 400;   // the hills repeat after this distance
+let hillZ = 0;           // how far they have scrolled
+const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+function hillShape(x, z) {   // flat by the road, and flat again far away
+  const side = Math.abs(x);
+  if (side <= ROAD_HALF + 3 || side >= 200) return 0;
+  const k = Math.PI * 2 / HILL_LOOP;
+  const n = .5 + .25 * Math.sin(z * k * 3 + x * .045) + .25 * Math.sin(z * k * 5 - x * .06 + 1.7);
+  return HILL_HEIGHT * n * smooth(ROAD_HALF + 3, 55, side) * (1 - smooth(130, 200, side));
+}
+const hillHeight = (x, z) => hillShape(x, z - hillZ);
+const terrain = new THREE.Group();
+scene.add(terrain);
+{
+  const pos = [], nor = [], idx = [], CELL = 5, W = 37, L = HILL_LOOP / CELL;
+  for (const side of [-1, 1]) {
+    const first = pos.length / 3;
+    for (let j = 0; j <= L; j++) for (let i = 0; i <= W; i++) {
+      const x = side * (ROAD_HALF + 2 + i * CELL), z = -j * CELL;
+      pos.push(x, hillShape(x, z) - .08, z);
+      const n = new THREE.Vector3(hillShape(x - .5, z) - hillShape(x + .5, z), 1, hillShape(x, z - .5) - hillShape(x, z + .5)).normalize();
+      nor.push(n.x, n.y, n.z);
+      if (i === W || j === L) continue;
+      const a = first + j * (W + 1) + i, b = a + 1, c = a + W + 1, d = c + 1;
+      side > 0 ? idx.push(a, b, c, b, d, c) : idx.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setIndex(idx);
+  for (const z of [HILL_LOOP, 0, -HILL_LOOP]) {
+    const m = new THREE.Mesh(geo, mat(0xdd9d58));
+    m.position.z = z; m.receiveShadow = true; terrain.add(m);
+  }
+}
+
 const scenery = [];
 function placeScenery(s, z) {
   const side = Math.random() < .5 ? -1 : 1;
-  s.position.set(side * (ROAD_HALF + 4 + Math.pow(Math.random(), 1.6) * 85 + (s.userData.pad || 0)), 0, z);
+  s.position.set(side * (ROAD_HALF + 4 + Math.pow(Math.random(), 1.6) * 85), 0, z);
+  s.position.y = hillHeight(s.position.x, z);
   s.rotation.set(0, rand(0, 6.28), 0);
   s.userData.fly = null;
 }
-for (let i = 0; i < 110; i++) {
-  const g = new THREE.Group(), kind = i % 11;
+for (let i = 0; i < 90; i++) {
+  const g = new THREE.Group(), kind = i % 9;
   if (kind < 5) { // cactus
     g.userData.kind = 'cactus';
     const h = rand(3, 6.5), c = pick([0x4f7d43, 0x5c8a49, 0x456f3f]);
@@ -326,14 +366,10 @@ for (let i = 0; i < 110; i++) {
       part(g, BOX, c, 1.3, .55, .55, s * .8, y, 0);
       part(g, CYL, c, .33, l, .33, s * 1.3, y + l / 2 - .2, 0);
     }
-  } else if (kind < 9) {
+  } else {
     const r = rand(.6, 2.6);
     Object.assign(g.userData, { kind: 'rock', r });
     part(g, ROCK, pick([0xb06a43, 0xc07a4c, 0x9c5c3d]), r, r * .7, r * 1.2, 0, r * .3, 0);
-  } else { // dune
-    const r = rand(12, 24), h = rand(2, 5);
-    Object.assign(g.userData, { kind: 'dune', pad: r + 2, r, h });
-    part(g, BALL, 0xe3a863, r, h, r * .8, 0, -.5, 0).castShadow = false;
   }
   placeScenery(g, rand(FAR, 20));
   scene.add(g); scenery.push(g);
@@ -341,15 +377,8 @@ for (let i = 0; i < 110; i++) {
 
 // 0 at the bottom of the ramp, 1 at the top
 const rampProgress = (m, z) => (m.mesh.position.z + m.ramp.len / 2 - z) / m.ramp.len;
-function groundHeight(x, z) {   // so the tank climbs over dunes
-  let y = 0;
-  for (const s of scenery) {
-    const { kind, r, h } = s.userData;
-    if (kind !== 'dune') continue;
-    const dx = x - s.position.x, dz = z - s.position.z, c = Math.cos(s.rotation.y), n = Math.sin(s.rotation.y);
-    const q = ((dx * c - dz * n) / r) ** 2 + ((dx * n + dz * c) / (r * .8)) ** 2;
-    if (q < 1) y = Math.max(y, h * Math.sqrt(1 - q) - .5);
-  }
+function groundHeight(x, z) {   // so the tank climbs hills and ramps
+  let y = hillHeight(x, z);
   for (const m of mines) if (m.ramp && Math.abs(x - m.mesh.position.x) < RAMP_WIDTH / 2 + 1) {
     const t = rampProgress(m, z);
     if (t > 0 && t < 1) y = Math.max(y, t * m.height);
@@ -496,7 +525,7 @@ try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } 
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0; loopView = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, lean: 0, hill: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: mode === 'race' ? { engine: 0, cannon: 0, launch: 0 } : { ...levels } };   // races are fair: no upgrades
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
   kerbs.visible = hills.visible = mode !== 'destruction'; mountains.visible = !hills.visible;
@@ -523,7 +552,7 @@ function addFuel(x, z = FAR) {
   }
   can.position.y = 1.7; can.rotation.z = .25;
   mesh.add(can);
-  mesh.position.set(x, 0, z);
+  mesh.position.set(x, hillHeight(x, z), z);
   scene.add(mesh); mines.push({ mesh, fuel: can });
 }
 // steel tank trap: sits on the lane lines and shells can't break it, so you have to steer
@@ -687,15 +716,15 @@ function smashCactus(s) {
   const p = s.position;
   s.userData.fly = { v: S.speed * rand(1.1, 1.5), vx: (Math.sign(p.x - S.x) || 1) * rand(3, 12), vy: rand(9, 16), rx: rand(-7, 7), rz: rand(-7, 7) };
   S.combo++; S.comboT = COMBO_TIME;
-  earn(CACTUS_PAY, new THREE.Vector3(p.x, 3, p.z));
-  puff(p.x, 2, p.z, 16, [0x4f7d43, 0x6fa35a, 0x9cc47a], 9, .45);
+  earn(CACTUS_PAY, new THREE.Vector3(p.x, p.y + 3, p.z));
+  puff(p.x, p.y + 2, p.z, 16, [0x4f7d43, 0x6fa35a, 0x9cc47a], 9, .45);
   shake = Math.max(shake, .3);
   boom(1600, .25, .5);
 }
 function launch(power = LAUNCH) {
   S.air = true; S.vy = power * (1 + .05 * S.lv.launch); S.jumpTricks = 0; S.jumps++;
-  popup('Launched! Do a trick: Q, E or R', new THREE.Vector3(S.x, 4, 0));
-  puff(S.x, 1, -2, 50, [0xb06a43, 0xc07a4c, 0xe8b678], 16, .9);
+  popup('Launched! Do a trick: Q, E or R', new THREE.Vector3(S.x, S.y + 4, 0));
+  puff(S.x, S.y + 1, -2, 50, [0xb06a43, 0xc07a4c, 0xe8b678], 16, .9);
   shake = 1.3; boom(900, .8, 1);
 }
 function barrelRoll() {
@@ -729,7 +758,7 @@ function fire() {
   const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: shellColor() }));
   mesh.scale.set(.32, .32, 1.1);
   mesh.position.set(S.x, S.y + 2, -5.5);
-  scene.add(mesh); shells.push({ mesh, vy: -S.y * 1.7 });   // fired from the air, shells angle down
+  scene.add(mesh); shells.push({ mesh, hug: !S.air, vy: -(S.y - S.hill) * 1.7 });   // shells follow the hills, or angle down when fired from the air
   puff(S.x, S.y + 2.3, -5.6, 12, FIRE, 6, .45);
   shake = Math.max(shake, .3);
   boom(1400, .4, .7);
@@ -785,7 +814,9 @@ function step(dt) {
   if (Math.abs(S.x) > edge) { S.x = Math.sign(S.x) * edge; S.vx = 0; }
   const move = S.loop ? driveLoop(dt) : S.speed * dt;   // how far the world scrolls this frame
   S.dist += move;
-  const ground = groundHeight(S.x, 0);
+  const ground = groundHeight(S.x, -move), hill = hillHeight(S.x, -move);   // -move: the world is about to scroll
+  if (!S.air && !S.loop) S.y += hill - S.hill;   // stick to the hills, even at full speed
+  S.hill = hill;
   if (S.loop) { /* driveLoop has placed the tank */ }
   else if (S.air) {
     if (S.roll > 0 && (S.roll -= dt) <= 0) {
@@ -829,15 +860,16 @@ function step(dt) {
       c.age += dt; c.vy -= 26 * dt;
       p.x += c.vx * dt; p.y += c.vy * dt;
       c.mesh.rotation.x += c.spin[0] * dt; c.mesh.rotation.y += c.spin[1] * dt; c.mesh.rotation.z += c.spin[2] * dt;
-      if (p.y < .4 && c.vy < 0) { // bounce and skid
+      const floor = hillHeight(p.x, p.z) + .4;
+      if (p.y < floor && c.vy < 0) { // bounce and skid
         if (c.landed === undefined) c.landed = c.age;
-        p.y = .4; c.vy *= -.4; c.v *= .6; c.vx *= .7; c.spin = c.spin.map(s => s * .6);
-        if (c.age < 2.5) puff(p.x, .5, p.z, 5, DUST, 5, .7);
+        p.y = floor; c.vy *= -.4; c.v *= .6; c.vx *= .7; c.spin = c.spin.map(s => s * .6);
+        if (c.age < 2.5) puff(p.x, p.y, p.z, 5, DUST, 5, .7);
       }
       if (c.landed !== undefined) {   // shrink away quickly, then despawn
         const leftOver = c.landed + WRECK_TIME - c.age;
         c.mesh.scale.setScalar(Math.max(.01, Math.min(1, leftOver / .25)));
-        if (leftOver <= 0) { c.gone = true; puff(p.x, 1, p.z, 8, DUST, 5, .7); }
+        if (leftOver <= 0) { c.gone = true; puff(p.x, p.y + .6, p.z, 8, DUST, 5, .7); }
       }
       // flying wrecks knock out other cars
       if (c.age < (c.rammed ? 3 : 1.5) && p.y < 3) for (const o of traffic)
@@ -858,9 +890,9 @@ function step(dt) {
     }
     if (m.fuel) {
       m.fuel.rotation.y += dt * 3;
-      if (!m.dead && S.y < 3 && Math.abs(p.x - S.x) < 3 && Math.abs(p.z) < 4) {
+      if (!m.dead && S.y - p.y < 3 && Math.abs(p.x - S.x) < 3 && Math.abs(p.z) < 4) {
         m.dead = true; S.fuel = Math.min(FUEL_MAX, S.fuel + FUEL_EACH);
-        popup('+Boost', new THREE.Vector3(p.x, 4, p.z)); puff(p.x, 1.7, p.z, 14, [0x35c8ff, 0xffffff], 7, .35); ding([784, 1175, 1568]);
+        popup('+Boost', new THREE.Vector3(p.x, p.y + 4, p.z)); puff(p.x, p.y + 1.7, p.z, 14, [0x35c8ff, 0xffffff], 7, .35); ding([784, 1175, 1568]);
       }
     }
     if (m.ramp || m.loop || m.pad || m.finish || m.fuel) continue;
@@ -868,31 +900,34 @@ function step(dt) {
   }
   for (const s of scenery) {
     const { kind, r, fly } = s.userData, p = s.position, dx = Math.abs(p.x - S.x), dz = Math.abs(p.z);
-    if (kind === 'cactus' && !fly && S.y < 4 && dx < 2.8 && dz < 3.8) smashCactus(s);
-    if (kind === 'rock' && !S.air && S.y < 1.5 && dx < r + 1.7 && dz < r + 3.2) launch();
+    if (kind === 'cactus' && !fly && S.y - p.y < 4 && dx < 2.8 && dz < 3.8) smashCactus(s);
+    if (kind === 'rock' && !S.air && dx < r + 1.7 && dz < r + 3.2) launch();
     if (fly) {
       fly.vy -= GRAVITY * dt;
       p.x += fly.vx * dt; p.y += fly.vy * dt; p.z -= fly.v * dt;
       s.rotation.x += fly.rx * dt; s.rotation.z += fly.rz * dt;
-      if (p.y < .3 && fly.vy < 0) { p.y = .3; fly.vy *= -.35; fly.v *= .5; fly.vx *= .5; fly.rx *= .4; fly.rz *= .4; }
+      const floor = hillHeight(p.x, p.z) + .3;
+      if (p.y < floor && fly.vy < 0) { p.y = floor; fly.vy *= -.35; fly.v *= .5; fly.vx *= .5; fly.rx *= .4; fly.rz *= .4; }
     }
   }
   for (const s of shells) {
     const p = s.mesh.position, from = p.z;
     p.z -= 170 * dt; p.y += s.vy * dt;
+    const floor = hillHeight(p.x, p.z);
+    if (s.hug) p.y = floor + 2;
     // sweep the whole path this frame, and hit whatever is nearest
     let hit = null, hz = -Infinity;
     const test = (o, half, len) => {
       const q = o.mesh.position;
       if (Math.abs(q.x - p.x) < half && q.z - len < from && q.z + len + 3 > p.z && q.z > hz) { hit = o; hz = q.z; }
     };
-    if (p.y < 4.5) {
+    if (p.y - floor < 4.5) {
     for (const c of traffic) if (!c.wreck) test(c, c.w / 2 + .6, c.len / 2);
     for (const m of mines) if (!m.dead && !m.trap && !m.ramp && !m.loop && !m.pad && !m.finish && !m.fuel) test(m, 1.7, 1);
     for (const c of scenery) if (c.userData.kind === 'cactus' && !c.userData.fly) test({ mesh: c, cactus: c }, 1.5, 1);
     }
     if (hit) { s.dead = true; hit.cactus ? smashCactus(hit.cactus) : hit.type ? wreck(hit, 'shot') : popMine(hit, false); }
-    else if (p.y < .2) { s.dead = true; puff(p.x, .5, p.z, 20, FIRE, 9, .7); }
+    else if (p.y < floor + .2) { s.dead = true; puff(p.x, floor + .5, p.z, 20, FIRE, 9, .7); }
     if (p.z < FAR + 40) s.dead = true;
   }
   const keep = (list, gone) => list.filter(o => { const g = gone(o); if (g) scene.remove(o.mesh); return !g; });
@@ -904,9 +939,11 @@ function step(dt) {
   if (!S.air && !S.loop && Math.random() < dt * S.speed * (offRoad ? 2 : 1)) puff(S.x + pick([-1.7, 1.7]), S.y + .3, 3.2, 1, DUST, 2.5, .6);
   tank.position.x = S.x;
   tank.rotation.y = -S.vx * .012;
-  tank.rotation.z = -S.vx * .003 - (S.roll > 0 ? (1 - S.roll / ROLL_TIME) * Math.PI * 2 : 0);
+  const across = S.air || S.loop ? 0 : Math.atan((hillHeight(S.x + 1.65, 0) - hillHeight(S.x - 1.65, 0)) / 3.3);
+  S.lean += (across - S.lean) * Math.min(1, dt * 12);
+  tank.rotation.z = S.lean - S.vx * .003 - (S.roll > 0 ? (1 - S.roll / ROLL_TIME) * Math.PI * 2 : 0);
   tank.position.y = S.y + (calm || S.air ? 0 : Math.sin(S.dist * .7) * (offRoad ? .1 : .03));
-  // tilt with the dunes on the ground, stay level in the air
+  // tilt with the hills on the ground, stay level in the air
   const slope = S.air ? 0 : Math.atan((groundHeight(S.x, -2.5) - groundHeight(S.x, 2.5)) / 5);
   S.pitch += (slope - S.pitch) * Math.min(1, dt * 12);
   tank.rotation.x = S.pitch + (S.flip > 0 ? S.flipDir * (1 - S.flip / FLIP_TIME) * Math.PI * 2 : 0);
@@ -919,6 +956,7 @@ function step(dt) {
 function scroll(d) {
   dashes.position.z = (dashes.position.z + d) % 11;
   scrollMountains(d);
+  hillZ = (hillZ + d) % HILL_LOOP; terrain.position.z = hillZ;
   for (const s of scenery) { s.position.z += d; if (s.position.z > 35) placeScenery(s, FAR - rand(0, 20)); }
 }
 function moveParticles(dt, speed) {
@@ -926,7 +964,7 @@ function moveParticles(dt, speed) {
     const p = P[i];
     if (p.life > 0) {
       p.life -= dt; p.vy -= 14 * dt;
-      p.x += p.vx * dt; p.y = Math.max(.1, p.y + p.vy * dt); p.z += (p.vz + speed * .6) * dt;
+      p.x += p.vx * dt; p.y = Math.max(hillHeight(p.x, p.z) + .1, p.y + p.vy * dt); p.z += (p.vz + speed * .6) * dt;
       dummy.position.set(p.x, p.y, p.z); dummy.rotation.set(p.life * 7, p.life * 5, 0);
       dummy.scale.setScalar(Math.max(0, p.size * p.life / p.max));
     } else dummy.scale.setScalar(0);
@@ -946,6 +984,7 @@ function draw() {
   const from = (x, up, ahead) => new THREE.Vector3(x, base + up * cos + ahead * sin, up * sin - ahead * cos);
   camera.up.set(0, cos, sin);
   camera.position.copy(from(S.x - lag * .35 + rand(-k, k), mix(8.5, 6) + rand(-k, k), -mix(15, 7.5)));
+  if (!S.loop) camera.position.y = Math.max(camera.position.y, hillHeight(camera.position.x, camera.position.z) + 3);   // never inside a hill
   camera.lookAt(from(S.x - lag * .25, mix(1.5, 2), mix(14, 5)));
   if (state === 'shop') storeCamera();
   sky.position.copy(camera.position);
