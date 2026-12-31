@@ -45,7 +45,9 @@ function planRace(seed) {
   for (let d = 110; d < RACE_LENGTH - 90; d += ROW_GAP) {
     const roll = rng(), x = one([-8, 0, 8]), others = [-8, 0, 8].filter(o => o !== x);
     if (roll < .35) {
-      items.push({ d, kind: 'ramp', size: one(['small', 'small', 'medium', 'medium', 'big']), x }, { d, kind: danger(), x: one(others) });
+      const side = rng() < .5 ? 0 : 1;
+      items.push({ d, kind: 'ramp', size: one(['small', 'small', 'medium', 'medium', 'big']), x }, { d, kind: danger(), x: others[side] });
+      if (rng() < .7) items.push({ d, kind: 'fuel', x: others[1 - side] });
     } else if (roll < .65) {
       items.push({ d, kind: 'boost', x }, ...others.map(x => ({ d, kind: danger(), x })));
     } else {
@@ -61,6 +63,7 @@ function buildRace() {
     const { d, kind, x, size } = R.items[R.next++], z = S.dist - d;
     if (kind === 'ramp') addRamp(size, x, z);
     else if (kind === 'boost') addPad(x, z);
+    else if (kind === 'fuel') addFuel(x, z);
     else if (kind === 'mine') addMine(x, z);
     else if (kind === 'trap') addTrap(x, z);
     else addFinish(z);
@@ -106,6 +109,7 @@ function driveBot(r, dt) {
           if ((i.kind === 'mine' || i.kind === 'trap') && off < 3.4) cost += 100;
           if (i.kind === 'boost' && off < 2.5) cost -= 14;
           if (i.kind === 'ramp' && off < 3) cost -= 4;
+          if (i.kind === 'fuel' && off < 2.5) cost -= 8;
         }
         if (cost < bestCost) { bestCost = cost; r.goal = c; }
       }
@@ -125,6 +129,7 @@ function driveBot(r, dt) {
     const off = Math.abs(i.x - r.x), along = r.d - i.d;
     if (i.kind === 'ramp' && off < 4.5 && along > 0 && along < 5) { r.air = true; r.vy = RAMPS[i.size].power; r.y = 2; }
     else if (i.kind === 'boost' && off < 3.7 && Math.abs(along) < 4) r.boost = PAD_BOOST;
+    else if (i.kind === 'fuel' && off < 3 && Math.abs(along) < 4 && !r.hits.has(i)) { r.hits.add(i); r.boost = FUEL_EACH; }   // bots use it straight away
     else if ((i.kind === 'mine' || i.kind === 'trap') && off < 2.7 && Math.abs(along) < 3.6 && !r.hits.has(i)) { r.hits.add(i); r.v *= .45; loseLife(r, 'danger', 0); }
   }
   if (r.finish === null && r.d >= RACE_LENGTH) r.finish = R.clock;
@@ -360,7 +365,7 @@ function racePause() {
 function raceHud() {
   if (!R) return;
   $('money').textContent = `${ordinal(order().indexOf(R.me) + 1)} of ${R.racers.length}`;
-  $('combo').textContent = clock(Math.max(0, R.me.finish !== null ? R.me.finish : R.clock)) + `, ${R.me.lives} ${R.me.lives === 1 ? 'life' : 'lives'}` + (S.boost > 0 ? ', boost!' : '');
+  $('combo').textContent = clock(Math.max(0, R.me.finish !== null ? R.me.finish : R.clock)) + `, ${R.me.lives} ${R.me.lives === 1 ? 'life' : 'lives'}` + (S.boosting || S.boost > 0 ? ', boost!' : '');
   $('speed').textContent = `${R.clock < 0 ? 0 : Math.round(S.speed * 1.4)} mph, ${Math.max(0, Math.ceil(RACE_LENGTH - S.dist)).toLocaleString('en-US')} m to go`;
 }
 
@@ -376,7 +381,7 @@ function drawLobby(message) {
   if (state !== 'lobby') return;
   $('lobbyStart').hidden = !!room; $('lobbyRoom').hidden = !room || !room.ready;
   if (!room || !room.ready) {
-    $('text').textContent = message || `First tank to the finish wins. Blue pads and air tricks give you a boost.\nYou have ${LIVES} lives. Ram other tanks or shoot them with Space. Getting hit, mines and traps each cost a life.\n\nMake a room to race friends, or join theirs with a code. Bots fill any empty places.`;
+    $('text').textContent = message || `First tank to the finish wins. Blue pads and air tricks give you a boost, and canisters store boost for when you hold Shift.\nYou have ${LIVES} lives. Ram other tanks or shoot them with Space. Getting hit, mines and traps each cost a life.\n\nMake a room to race friends, or join theirs with a code. Bots fill any empty places.`;
     return;
   }
   $('roomCode').textContent = room.code;

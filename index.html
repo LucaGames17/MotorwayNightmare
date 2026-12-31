@@ -16,7 +16,7 @@
   #topRight { top: 20px; right: 24px; width: 220px; text-align: right; font-size: 20px; font-weight: 600; }
   .bar { height: 14px; background: #3b1d12; border: 2px solid #3b1d12; margin: 4px 0 10px; }
   .bar i { display: block; height: 100%; width: 100%; transform-origin: right; }
-  #reload { background: #ff7a2f; }
+  #reload { background: #ff7a2f; } #fuel { background: #35c8ff; }
   button { font: inherit; cursor: pointer; border: 0; }
   .pop { position: fixed; font-size: 30px; font-weight: 800; color: #ffe04a; text-shadow: 0 2px 0 #3b1d12;
     pointer-events: none; transform: translate(-50%, -50%); animation: pop .9s ease-out forwards; }
@@ -82,7 +82,7 @@
 </head>
 <body>
 <div class="hud" id="topLeft"><div id="money">$0</div><div id="combo"></div></div>
-<div class="hud" id="topRight">Cannon<div class="bar"><i id="reload"></i></div><div id="speed"></div></div>
+<div class="hud" id="topRight">Cannon<div class="bar"><i id="reload"></i></div>Boost<div class="bar"><i id="fuel"></i></div><div id="speed"></div></div>
 <div class="hud" id="big"></div>
 <div id="screen">
   <h1 id="title">Motorway Nightmare</h1>
@@ -143,6 +143,8 @@ const GRAVITY = 26;
 const CAR_LIFT = 28;          // how hard a rammed car is thrown upwards
 const CAR_FLING = 40;         // how much faster than the tank a rammed car flies forwards
 const WRECK_TIME = .6;        // seconds a wrecked car stays after it lands
+const FUEL_EACH = 1.5;        // seconds of boost in each canister
+const FUEL_MAX = 6;           // the most you can store
 const ROLL_TIME = .7;         // seconds for one barrel roll
 const ROLL_PAY = 250;
 const FLIP_TIME = .9;         // seconds for one front flip or backflip
@@ -432,7 +434,7 @@ try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } 
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0; loopView = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, boost: 0, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: mode === 'race' ? { engine: 0, cannon: 0, launch: 0 } : { ...levels } };   // races are fair: no upgrades
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
   kerbs.visible = mode !== 'destruction';
@@ -447,6 +449,20 @@ function addVehicle(lane, z, parked) {
   mesh.position.set(x, 0, z);
   scene.add(mesh);
   traffic.push({ mesh, type, v, x, ...VEHICLES[type], wreck: false, vx: 0, vy: 0, spin: [0, 0, 0], age: 0 });
+}
+// boost canister: drive through it to store boost, then hold Shift to use it
+function addFuel(x, z = FAR) {
+  const mesh = new THREE.Group(), can = new THREE.Group();
+  part(can, CYL, 0x35c8ff, .75, 1.7, .75, 0, 0, 0);
+  for (const s of [-1, 1]) part(can, CYL, 0xfff4df, .82, .25, .82, 0, s * .9, 0);
+  for (const s of [-1, 1]) {   // lightning bolt on both sides
+    part(can, BOX, 0xffe04a, .2, .7, .1, .1, .25, s * .74).rotation.z = -.45;
+    part(can, BOX, 0xffe04a, .2, .7, .1, -.1, -.25, s * .74).rotation.z = -.45;
+  }
+  can.position.y = 1.7; can.rotation.z = .25;
+  mesh.add(can);
+  mesh.position.set(x, 0, z);
+  scene.add(mesh); mines.push({ mesh, fuel: can });
 }
 // steel tank trap: sits on the lane lines and shells can't break it, so you have to steer
 function addTrap(x = pick([-8, -4, 0, 4, 8]), z = FAR) {
@@ -473,6 +489,7 @@ function buildRun() {   // keeps adding jumps as they come into view, forever
       continue;
     }
     addRamp(first ? 'medium' : rollFrom(RAMPS), x, z);
+    if (Math.random() < .5) addFuel(x, z + 17);   // on the way up to the ramp
     if (!first && Math.random() < .45) addRamp(rollFrom(RAMPS), pick([-8, 0, 8].filter(o => o !== x)), z);
     if (S.jumpNo % 2)   // parked cars to jump over
       for (const [lane] of LANES) addVehicle(0, z - 30, { type: pick(['car', 'car', 'car', 'van', 'gold']), x: lane });
@@ -687,8 +704,13 @@ function step(dt) {
   const gas = keys.ArrowUp || keys.KeyW, brake = keys.ArrowDown || keys.KeyS;
   const cruise = 42 + S.lv.engine * 6;
   S.boost = Math.max(0, S.boost - dt);   // only races have boosts
-  const target = S.boost > 0 ? BOOST_SPEED : brake ? 26 : gas ? cruise * 1.15 : 34;   // always moving, and always faster than the cars ahead
-  S.speed += (target - S.speed) * Math.min(1, dt * (S.boost > 0 ? 5 : brake ? 3 : gas ? 1.6 : .8));
+  S.boosting = (keys.ShiftLeft || keys.ShiftRight) && S.fuel > 0 && !S.loop;
+  if (S.boosting) {
+    S.fuel = Math.max(0, S.fuel - dt);
+    for (const s of [-.9, .9]) if (Math.random() < dt * 40) puff(S.x + s, S.y + 1.9, 3.4, 1, [0x35c8ff, 0xffffff, 0xffe04a], 3, .7);
+  }
+  const target = S.boosting ? Math.min(110, Math.max(BOOST_SPEED, cruise * 1.6)) : S.boost > 0 ? BOOST_SPEED : brake ? 26 : gas ? cruise * 1.15 : 34;   // always moving, and always faster than the cars ahead
+  S.speed += (target - S.speed) * Math.min(1, dt * (S.boosting || S.boost > 0 ? 5 : brake ? 3 : gas ? 1.6 : .8));
   // a loop coming up pulls the tank into line with its entrance
   const nextLoop = !S.air && !S.loop && mines.find(m => m.loop && !m.done && m.mesh.position.z > -34);
   if (nextLoop) S.x += (loopX(0) - S.x) * Math.min(1, dt * 9);
@@ -725,6 +747,12 @@ function step(dt) {
       S.gap[i] = Math.min(150, S.gap[i] - (S.speed - v) * dt);
       if (S.gap[i] <= 0) { addVehicle(i, FAR); S.gap[i] = rand(28, 85); }
     });
+    S.fuelGap -= S.speed * dt;
+    if (S.fuelGap <= 0) {   // between the lanes, or sometimes out in the desert
+      S.fuelGap = rand(90, 170);
+      const free = [-8, -4, 0, 4, 8].filter(x => !mines.some(m => m.mesh.position.z < FAR + 15 && Math.abs(m.mesh.position.x - x) < 3));
+      addFuel(Math.random() < .25 ? pick([-1, 1]) * rand(18, 34) : pick(free));
+    }
     S.mineGap -= S.speed * dt;
     if (S.mineGap <= 0) {
       Math.random() < .5 ? addTrap() : addMine();
@@ -766,7 +794,14 @@ function step(dt) {
     if (m.pad && !S.air && Math.abs(p.x - S.x) < 3.7 && Math.abs(p.z) < 4 && S.boost < PAD_BOOST - .2) {
       S.boost = PAD_BOOST; popup('Boost!', new THREE.Vector3(S.x, 4, 0)); ding([659, 988]);
     }
-    if (m.ramp || m.loop || m.pad || m.finish) continue;
+    if (m.fuel) {
+      m.fuel.rotation.y += dt * 3;
+      if (!m.dead && S.y < 3 && Math.abs(p.x - S.x) < 3 && Math.abs(p.z) < 4) {
+        m.dead = true; S.fuel = Math.min(FUEL_MAX, S.fuel + FUEL_EACH);
+        popup('+Boost', new THREE.Vector3(p.x, 4, p.z)); puff(p.x, 1.7, p.z, 14, [0x35c8ff, 0xffffff], 7, .35); ding([784, 1175, 1568]);
+      }
+    }
+    if (m.ramp || m.loop || m.pad || m.finish || m.fuel) continue;
     if (!m.dead && S.y < 1 && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
   }
   for (const s of scenery) {
@@ -791,7 +826,7 @@ function step(dt) {
     };
     if (p.y < 4.5) {
     for (const c of traffic) if (!c.wreck) test(c, c.w / 2 + .6, c.len / 2);
-    for (const m of mines) if (!m.dead && !m.trap && !m.ramp && !m.loop && !m.pad && !m.finish) test(m, 1.7, 1);
+    for (const m of mines) if (!m.dead && !m.trap && !m.ramp && !m.loop && !m.pad && !m.finish && !m.fuel) test(m, 1.7, 1);
     for (const c of scenery) if (c.userData.kind === 'cactus' && !c.userData.fly) test({ mesh: c, cactus: c }, 1.5, 1);
     }
     if (hit) { s.dead = true; hit.cactus ? smashCactus(hit.cactus) : hit.type ? wreck(hit, 'shot') : popMine(hit, false); }
@@ -837,6 +872,8 @@ function moveParticles(dt, speed) {
   bits.instanceMatrix.needsUpdate = true;
 }
 function draw() {
+  const wide = 62 + (S.boosting && state === 'play' && !calm ? 14 : 0);   // the view stretches while you boost
+  if (Math.abs(camera.fov - wide) > .05) { camera.fov += (wide - camera.fov) * .12; camera.updateProjectionMatrix(); }
   const k = calm ? 0 : shake * .45;
   // on the road the camera lags towards the middle; off road it stays with the tank
   const t = loopView * loopView * (3 - 2 * loopView), mix = (a, b) => a + (b - a) * t;
@@ -854,6 +891,7 @@ function draw() {
   renderer.render(scene, camera);
 }
 function hud() {
+  $('fuel').style.transform = `scaleX(${S.fuel / FUEL_MAX})`;
   if (mode === 'race') $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
   if (mode === 'race') return raceHud();
   $('money').textContent = cash(S.money);
@@ -866,6 +904,7 @@ function hud() {
 const HELP = `Click a mode, or press 1, 2 or 3.
 
 Hold W to drive faster. A and D to steer, S to slow down. Space to shoot.
+Collect blue canisters to store boost, then hold Shift to use it.
 Ramps and rocks launch you into the sky. In the air: Q barrel roll, E front flip, R backflip.
 P to pause. M to mute.`;
 function show(title, text) {
