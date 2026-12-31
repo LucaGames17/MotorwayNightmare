@@ -43,6 +43,8 @@
   #codeBox::placeholder { text-transform: none; color: #7a5a48; }
   #roomCode { font-size: 84px; line-height: 1; font-weight: 800; letter-spacing: .12em; margin: -8px -.12em 16px 0; color: #ffe04a; user-select: text; }
   #big { top: 24%; left: 0; right: 0; text-align: center; font-size: clamp(60px, 11vw, 130px); font-weight: 800; color: #ffe04a; }
+  #dial { right: 20px; bottom: 20px; width: clamp(130px, 17vw, 200px); text-shadow: none; }
+  #dial svg { display: block; width: 100%; }
   #leave { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #3b1d12; color: #fff4df; font-size: 17px; font-weight: 600; padding: 7px 18px; opacity: .8; }
   #leave:hover { background: #ffe04a; color: #2a120a; opacity: 1; }
   #screen:not([hidden]) ~ #leave { display: none; }   /* only while driving: the other screens have their own way back */
@@ -84,6 +86,7 @@
 <div class="hud" id="topLeft"><div id="money">$0</div><div id="combo"></div></div>
 <div class="hud" id="topRight">Cannon<div class="bar"><i id="reload"></i></div>Boost<div class="bar"><i id="fuel"></i></div><div id="speed"></div></div>
 <div class="hud" id="big"></div>
+<div class="hud" id="dial"></div>
 <div id="screen">
   <h1 id="title">Motorway Nightmare</h1>
   <div id="modes">
@@ -890,14 +893,45 @@ function draw() {
   sunLight.target.position.set(S.x, 0, -30);
   renderer.render(scene, camera);
 }
+// ---------- Speedometer ----------
+const DIAL_MAX = 200;   // mph at the end of the dial
+const dialAngle = mph => -135 + 270 * Math.min(1, mph / DIAL_MAX);
+const ARC = 2 * Math.PI * 84 * .75;   // length of the coloured arc
+{
+  let marks = '';
+  for (let v = 0; v <= DIAL_MAX; v += 10) {
+    const a = dialAngle(v) * Math.PI / 180, big = v % 40 === 0, at = d => `${(100 + Math.sin(a) * d).toFixed(1)}`, up = d => `${(100 - Math.cos(a) * d).toFixed(1)}`;
+    marks += `<line x1="${at(76)}" y1="${up(76)}" x2="${at(big ? 64 : 70)}" y2="${up(big ? 64 : 70)}" stroke="#fff4df" stroke-width="${big ? 3.5 : 1.5}"/>`;
+    if (big) marks += `<text x="${at(51)}" y="${up(51)}" font-size="15" font-weight="700" fill="#fff4df" text-anchor="middle" dominant-baseline="central">${v}</text>`;
+  }
+  const arc = (id, color) => `<circle ${id} cx="100" cy="100" r="84" fill="none" stroke="${color}" stroke-width="9" stroke-dasharray="${ARC} 999" transform="rotate(135 100 100)"/>`;
+  $('dial').innerHTML = `<svg viewBox="0 0 200 200" aria-hidden="true">
+    <circle cx="100" cy="100" r="97" fill="#3b1d12" fill-opacity=".88" stroke="#fff4df" stroke-width="3"/>
+    ${arc('', '#6b3a24')}${arc('id="dialArc"', '#ff7a2f')}${marks}
+    <g id="needle"><path d="M96 108 L100 30 L104 108 Z" fill="#ff4a2f"/></g>
+    <circle cx="100" cy="100" r="9" fill="#fff4df"/>
+    <text id="mph" x="100" y="172" font-size="34" font-weight="800" fill="#ffe04a" text-anchor="middle"></text>
+    <text x="100" y="186" font-size="13" font-weight="700" fill="#fff4df" text-anchor="middle">mph</text>
+  </svg>`;
+}
+let needleAt = 0;
+function drawDial() {
+  const waiting = mode === 'race' && R && R.clock < 0, mph = waiting || state !== 'play' && state !== 'paused' ? 0 : (S.loop ? loopSpeed() : S.speed) * 1.4;
+  needleAt += (mph - needleAt) * .25;   // swings instead of jumping
+  $('needle').setAttribute('transform', `rotate(${dialAngle(needleAt).toFixed(1)} 100 100)`);
+  $('dialArc').setAttribute('stroke-dasharray', `${(ARC * Math.min(1, needleAt / DIAL_MAX)).toFixed(1)} 999`);
+  $('dialArc').setAttribute('stroke', S.boosting || S.boost > 0 ? '#35c8ff' : '#ff7a2f');
+  $('mph').textContent = Math.round(mph);
+}
 function hud() {
+  drawDial();
   $('fuel').style.transform = `scaleX(${S.fuel / FUEL_MAX})`;
   if (mode === 'race') $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
   if (mode === 'race') return raceHud();
   $('money').textContent = cash(S.money);
   $('combo').textContent = mode === 'stunt' && S.air && S.jumpTricks ? `${S.jumpTricks} trick${S.jumpTricks > 1 ? 's' : ''}, next pays ${cash(STUNT_PAY * Math.min(STUNT_MAX, S.jumpTricks + 1) * multiplier())}` : S.combo > 1 ? `${S.combo} hit combo, x${multiplier()} money` : '';
   $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
-  $('speed').textContent = Math.round((S.loop ? loopSpeed() : S.speed) * 1.4) + ' mph' + (mode === 'stunt' ? `, ${Math.floor(S.dist).toLocaleString('en-US')} m` : '');
+  $('speed').textContent = mode === 'stunt' ? `${Math.floor(S.dist).toLocaleString('en-US')} m` : '';
 }
 
 // ---------- Screens and input ----------

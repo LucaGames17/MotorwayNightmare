@@ -366,7 +366,7 @@ function raceHud() {
   if (!R) return;
   $('money').textContent = `${ordinal(order().indexOf(R.me) + 1)} of ${R.racers.length}`;
   $('combo').textContent = clock(Math.max(0, R.me.finish !== null ? R.me.finish : R.clock)) + `, ${R.me.lives} ${R.me.lives === 1 ? 'life' : 'lives'}` + (S.boosting || S.boost > 0 ? ', boost!' : '');
-  $('speed').textContent = `${R.clock < 0 ? 0 : Math.round(S.speed * 1.4)} mph, ${Math.max(0, Math.ceil(RACE_LENGTH - S.dist)).toLocaleString('en-US')} m to go`;
+  $('speed').textContent = `${Math.max(0, Math.ceil(RACE_LENGTH - S.dist)).toLocaleString('en-US')} m to go`;
 }
 
 // ---------- Lobby ----------
