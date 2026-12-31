@@ -143,7 +143,7 @@ const DESERT_HALF = 95;       // how far off road you can go
 const MOUNTAIN_HEIGHT = 170;  // the tallest mountains in destruction mode
 const HILL_HEIGHT = 12;       // the tallest hills in the desert beside the road
 const HILL_JUMP = 16;         // how hard hilltops throw the tank upwards (going faster adds more)
-const HILL_JUMP_SPEED = 40;   // you must be going at least this fast to jump off a hill
+const HILL_JUMP_MPH = 40;     // you must be going at least this fast to jump off a hill
 const CACTUS_PAY = 50;
 const LAUNCH = 45;            // how hard rocks throw the tank upwards
 const GRAVITY = 26;
@@ -822,7 +822,7 @@ function step(dt) {
     S.climbed += Math.max(0, hill - S.hill);
     const rise = (hillHeight(S.x, -move - 1) - hillHeight(S.x, -move + 1)) / 2;   // slope ahead
     if (rise < .06) {   // at the top: take off if it was a real climb and the tank is fast enough
-      if (S.climbed > 2.5 && S.speed > HILL_JUMP_SPEED) launch(HILL_JUMP + S.speed * .2);
+      if (S.climbed > 2.5 && S.speed * 1.4 >= HILL_JUMP_MPH) launch(HILL_JUMP + S.speed * .2);
       S.climbed = 0;
     }
   } else S.climbed = 0;
