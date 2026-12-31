@@ -16,7 +16,7 @@
   #topRight { top: 20px; right: 24px; width: 220px; text-align: right; font-size: 20px; font-weight: 600; }
   .bar { height: 14px; background: #3b1d12; border: 2px solid #3b1d12; margin: 4px 0 10px; }
   .bar i { display: block; height: 100%; width: 100%; transform-origin: right; }
-  #armour { background: #7fd13b; } #reload { background: #ff7a2f; }
+  #reload { background: #ff7a2f; }
   #shop { position: fixed; bottom: 20px; left: 0; right: 0; display: flex; justify-content: center; gap: 10px; }
   button { font: inherit; cursor: pointer; border: 0; }
   #shop button { background: #3b1d12; color: #fff4df; padding: 10px 16px; font-size: 18px; font-weight: 600; text-align: left; opacity: .6; }
@@ -37,17 +37,18 @@
 </head>
 <body>
 <div class="hud" id="topLeft"><div id="money">$0</div><div id="combo"></div></div>
-<div class="hud" id="topRight">Armour<div class="bar"><i id="armour"></i></div>Cannon<div class="bar"><i id="reload"></i></div><div id="speed"></div></div>
+<div class="hud" id="topRight">Cannon<div class="bar"><i id="reload"></i></div><div id="speed"></div></div>
 <div id="shop">
-  <button data-up="engine"></button><button data-up="cannon"></button><button data-up="repair"></button>
+  <button data-up="engine"></button><button data-up="cannon"></button>
 </div>
 <div id="screen">
   <h1 id="title">Motorway Nightmare</h1>
   <p id="text">Smash into cars to earn money. Oncoming cars on the right pay double.
-Shoot the red mines or steer around them. Steel tank traps can't be shot, so dodge them.
+Your tank can't be destroyed, but mines and steel traps slow you down and end your combo.
+Go off road to smash cactuses. Hit a rock and you get launched into the sky!
 
 Hold W to drive faster. A and D to steer, S to slow down. Space to shoot.
-1, 2, 3 to buy upgrades. P to pause. M to mute.</p>
+1 and 2 to buy upgrades. P to pause. M to mute.</p>
   <button id="go">Press W to drive</button>
 </div>
 
@@ -63,10 +64,13 @@ const VEHICLES = {
 };
 // x position, and forward speed (negative = oncoming)
 const LANES = [[-10, 16], [-6, 19], [-2, 22], [2, -30], [6, -27], [10, -24]];
-const MINE_DAMAGE = 25;
 const COMBO_TIME = 2.5;       // seconds to keep a combo alive
 const ROAD_HALF = 13;
 const FAR = -260;
+const DESERT_HALF = 95;       // how far off road you can go
+const CACTUS_PAY = 50;
+const LAUNCH = 48;            // how hard rocks throw the tank upwards
+const GRAVITY = 26;
 
 // ---------- Scene ----------
 const $ = id => document.getElementById(id);
@@ -102,11 +106,10 @@ resize();
 }
 scene.add(new THREE.HemisphereLight(0xfff0d8, 0xb5713c, 0.65));
 const sunLight = new THREE.DirectionalLight(0xffe2b0, 0.85);
-sunLight.position.set(-35, 45, 10);
-sunLight.target.position.set(0, 0, -30);
+const SUN = new THREE.Vector3(-70, 90, 50);   // the light follows the tank, so shadows work off road
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
-Object.assign(sunLight.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 160 });
+Object.assign(sunLight.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 260 });
 scene.add(sunLight, sunLight.target);
 
 const mats = {};
@@ -144,11 +147,13 @@ const scenery = [];
 function placeScenery(s, z) {
   const side = Math.random() < .5 ? -1 : 1;
   s.position.set(side * (ROAD_HALF + 4 + Math.pow(Math.random(), 1.6) * 85 + (s.userData.pad || 0)), 0, z);
-  s.rotation.y = rand(0, 6.28);
+  s.rotation.set(0, rand(0, 6.28), 0);
+  s.userData.fly = null;
 }
 for (let i = 0; i < 110; i++) {
   const g = new THREE.Group(), kind = i % 11;
   if (kind < 5) { // cactus
+    g.userData.kind = 'cactus';
     const h = rand(3, 6.5), c = pick([0x4f7d43, 0x5c8a49, 0x456f3f]);
     part(g, CYL, c, .5, h, .5, 0, h / 2, 0);
     part(g, BALL, c, .5, .5, .5, 0, h, 0);
@@ -159,14 +164,27 @@ for (let i = 0; i < 110; i++) {
     }
   } else if (kind < 9) {
     const r = rand(.6, 2.6);
+    Object.assign(g.userData, { kind: 'rock', r });
     part(g, ROCK, pick([0xb06a43, 0xc07a4c, 0x9c5c3d]), r, r * .7, r * 1.2, 0, r * .3, 0);
   } else { // dune
-    const r = rand(12, 24);
-    g.userData.pad = r + 2;
-    part(g, BALL, 0xe3a863, r, rand(2, 5), r * .8, 0, -.5, 0).castShadow = false;
+    const r = rand(12, 24), h = rand(2, 5);
+    Object.assign(g.userData, { kind: 'dune', pad: r + 2, r, h });
+    part(g, BALL, 0xe3a863, r, h, r * .8, 0, -.5, 0).castShadow = false;
   }
   placeScenery(g, rand(FAR, 20));
   scene.add(g); scenery.push(g);
+}
+
+function groundHeight(x, z) {   // so the tank climbs over dunes
+  let y = 0;
+  for (const s of scenery) {
+    const { kind, r, h } = s.userData;
+    if (kind !== 'dune') continue;
+    const dx = x - s.position.x, dz = z - s.position.z, c = Math.cos(s.rotation.y), n = Math.sin(s.rotation.y);
+    const q = ((dx * c - dz * n) / r) ** 2 + ((dx * n + dz * c) / (r * .8)) ** 2;
+    if (q < 1) y = Math.max(y, h * Math.sqrt(1 - q) - .5);
+  }
+  return y;
 }
 
 // ---------- Tank ----------
@@ -288,8 +306,8 @@ try { best = +localStorage.getItem('mn-best') || 0; } catch {}
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0;
-  S = { money: 0, earned: 0, armour: 100, combo: 0, comboT: 0, reload: 0, speed: 34, x: -2, vx: 0, dist: 0, wrecked: 0,
-        gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: { engine: 0, cannon: 0, repair: 0 } };
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: -2, vx: 0, y: 0, vy: 0, air: false, flight: 0, dist: 0, wrecked: 0,
+        gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: { engine: 0, cannon: 0 } };
   // fill the road so there is something to hit straight away
   LANES.forEach((_, i) => { for (let z = LANES[i][0] === S.x ? -30 : -45 - rand(0, 40); z > FAR + 40; z -= rand(35, 80)) addVehicle(i, z); });
 }
@@ -334,6 +352,7 @@ const multiplier = () => Math.min(5, 1 + Math.floor(S.combo / 4));
 function earn(n, pos) {
   n *= multiplier();
   S.money += n; S.earned += n;
+  if (S.earned > best) { best = S.earned; try { localStorage.setItem('mn-best', best); } catch {} }
   popup('+' + cash(n), pos);
 }
 
@@ -364,9 +383,32 @@ function popMine(m, hurt) {
   puff(p.x, .8, p.z, 40, m.trap ? GLASS : FIRE, 16, m.trap ? .4 : .9);
   boom(700, .9, 1);
   if (hurt) {
-    S.armour -= MINE_DAMAGE; S.combo = 0; shake = 1.6; S.speed *= .6;
-    popup('-' + MINE_DAMAGE + ' armour', new THREE.Vector3(p.x, 3, p.z), true);
+    S.combo = 0;   // the tank can't be destroyed, it just slows down and loses the combo 
+    shake = 1.6; S.speed *= .6;
+    popup('Combo lost', new THREE.Vector3(p.x, 3, p.z), true);
   } else { shake = Math.max(shake, .5); earn(50, new THREE.Vector3(p.x, 2, p.z)); }
+}
+
+function smashCactus(s) {
+  const p = s.position;
+  s.userData.fly = { v: S.speed * rand(1.1, 1.5), vx: (Math.sign(p.x - S.x) || 1) * rand(3, 12), vy: rand(9, 16), rx: rand(-7, 7), rz: rand(-7, 7) };
+  S.combo++; S.comboT = COMBO_TIME;
+  earn(CACTUS_PAY, new THREE.Vector3(p.x, 3, p.z));
+  puff(p.x, 2, p.z, 16, [0x4f7d43, 0x6fa35a, 0x9cc47a], 9, .45);
+  shake = Math.max(shake, .3);
+  boom(1600, .25, .5);
+}
+function launch() {
+  S.air = true; S.vy = LAUNCH; S.flight = 0;
+  popup('Launched!', new THREE.Vector3(S.x, 4, 0));
+  puff(S.x, 1, -2, 50, [0xb06a43, 0xc07a4c, 0xe8b678], 16, .9);
+  shake = 1.3; boom(900, .8, 1);
+}
+function land() {
+  S.air = false; S.vy = 0; shake = 1.5;
+  puff(S.x, S.y + .5, 0, 70, DUST, 18, 1.1); boom(500, 1, 1);
+  // squash anything near the landing spot
+  for (const c of traffic) if (!c.wreck && Math.abs(c.mesh.position.x - S.x) < 7 && Math.abs(c.mesh.position.z) < 10) wreck(c, 'ram');
 }
 
 const reloadTime = () => .8 * Math.pow(.78, S.lv.cannon);
@@ -374,9 +416,9 @@ function fire() {
   S.reload = reloadTime();
   const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: 0xffe89a }));
   mesh.scale.set(.32, .32, 1.1);
-  mesh.position.set(S.x, 2, -5.5);
-  scene.add(mesh); shells.push({ mesh });
-  puff(S.x, 2.3, -5.6, 12, FIRE, 6, .45);
+  mesh.position.set(S.x, S.y + 2, -5.5);
+  scene.add(mesh); shells.push({ mesh, vy: -S.y * 1.7 });   // fired from the air, shells angle down
+  puff(S.x, S.y + 2.3, -5.6, 12, FIRE, 6, .45);
   shake = Math.max(shake, .3);
   boom(1400, .4, .7);
 }
@@ -384,14 +426,12 @@ function fire() {
 const UPGRADES = {
   engine: { label: 'Faster engine', base: 2000, grow: 1.8, max: 6 },
   cannon: { label: 'Faster cannon', base: 2000, grow: 1.8, max: 6 },
-  repair: { label: 'Repair armour', base: 1500, grow: 1.5, max: Infinity },
 };
 const price = k => Math.round(UPGRADES[k].base * Math.pow(UPGRADES[k].grow, S.lv[k]) / 100) * 100;
-const canBuy = k => state === 'play' && S.lv[k] < UPGRADES[k].max && S.money >= price(k) && !(k === 'repair' && S.armour >= 100);
+const canBuy = k => state === 'play' && S.lv[k] < UPGRADES[k].max && S.money >= price(k);
 function buy(k) {
   if (!canBuy(k)) return;
   S.money -= price(k); S.lv[k]++;
-  if (k === 'repair') S.armour = Math.min(100, S.armour + 50);
   ding([523, 659, 784, 1047]);
 }
 
@@ -403,7 +443,12 @@ function step(dt) {
   const target = brake ? 26 : gas ? cruise * 1.15 : 34;   // always moving, and always faster than the cars ahead
   S.speed += (target - S.speed) * Math.min(1, dt * (brake ? 3 : gas ? 1.6 : .8));
   S.vx += (((right ? 1 : 0) - (left ? 1 : 0)) * 19 * Math.min(1, S.speed / 15) - S.vx) * Math.min(1, dt * 9);
-  S.x = Math.max(-11, Math.min(11, S.x + S.vx * dt));
+  S.x = Math.max(-DESERT_HALF, Math.min(DESERT_HALF, S.x + S.vx * dt));
+  const ground = groundHeight(S.x, 0);
+  if (S.air) {
+    S.flight += dt; S.vy -= GRAVITY * dt; S.y += S.vy * dt;
+    if (S.vy < 0 && S.y <= ground) { S.y = ground; land(); }
+  } else S.y += (ground - S.y) * Math.min(1, dt * 10);
   S.dist += S.speed * dt;
   S.comboT -= dt; if (S.comboT <= 0) S.combo = 0;
   S.reload = Math.max(0, S.reload - dt);
@@ -431,26 +476,41 @@ function step(dt) {
       // flying wrecks knock out other cars
       if (c.age < 1.5 && p.y < 3) for (const o of traffic)
         if (!o.wreck && Math.abs(o.mesh.position.x - p.x) < 2.2 && Math.abs(o.mesh.position.z - p.z) < (o.len + c.len) / 2) wreck(o, 'blast');
-    } else if (Math.abs(p.x - S.x) < c.w / 2 + 1.9 && Math.abs(p.z) < c.len / 2 + 3.3) wreck(c, 'ram');
+    } else if (S.y < 2.5 && Math.abs(p.x - S.x) < c.w / 2 + 1.9 && Math.abs(p.z) < c.len / 2 + 3.3) wreck(c, 'ram');
   }
   for (const m of mines) {
     const p = m.mesh.position;
     p.z += S.speed * dt;
     if (m.lamp) m.lamp.visible = performance.now() % 400 < 220;
-    if (!m.dead && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
+    if (!m.dead && S.y < 1 && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
+  }
+  for (const s of scenery) {
+    const { kind, r, fly } = s.userData, p = s.position, dx = Math.abs(p.x - S.x), dz = Math.abs(p.z);
+    if (kind === 'cactus' && !fly && S.y < 4 && dx < 2.8 && dz < 3.8) smashCactus(s);
+    if (kind === 'rock' && !S.air && S.y < 1.5 && dx < r + 1.7 && dz < r + 3.2) launch();
+    if (fly) {
+      fly.vy -= GRAVITY * dt;
+      p.x += fly.vx * dt; p.y += fly.vy * dt; p.z -= fly.v * dt;
+      s.rotation.x += fly.rx * dt; s.rotation.z += fly.rz * dt;
+      if (p.y < .3 && fly.vy < 0) { p.y = .3; fly.vy *= -.35; fly.v *= .5; fly.vx *= .5; fly.rx *= .4; fly.rz *= .4; }
+    }
   }
   for (const s of shells) {
     const p = s.mesh.position, from = p.z;
-    p.z -= 170 * dt;
+    p.z -= 170 * dt; p.y += s.vy * dt;
     // sweep the whole path this frame, and hit whatever is nearest
     let hit = null, hz = -Infinity;
     const test = (o, half, len) => {
       const q = o.mesh.position;
       if (Math.abs(q.x - p.x) < half && q.z - len < from && q.z + len + 3 > p.z && q.z > hz) { hit = o; hz = q.z; }
     };
+    if (p.y < 4.5) {
     for (const c of traffic) if (!c.wreck) test(c, c.w / 2 + .6, c.len / 2);
     for (const m of mines) if (!m.dead && !m.trap) test(m, 1.7, 1);
-    if (hit) { s.dead = true; hit.type ? wreck(hit, 'shot') : popMine(hit, false); }
+    for (const c of scenery) if (c.userData.kind === 'cactus' && !c.userData.fly) test({ mesh: c, cactus: c }, 1.5, 1);
+    }
+    if (hit) { s.dead = true; hit.cactus ? smashCactus(hit.cactus) : hit.type ? wreck(hit, 'shot') : popMine(hit, false); }
+    else if (p.y < .2) { s.dead = true; puff(p.x, .5, p.z, 20, FIRE, 9, .7); }
     if (p.z < FAR + 40) s.dead = true;
   }
   const keep = (list, gone) => list.filter(o => { const g = gone(o); if (g) scene.remove(o.mesh); return !g; });
@@ -458,15 +518,22 @@ function step(dt) {
   mines = keep(mines, m => m.dead || m.mesh.position.z > 25);
   shells = keep(shells, s => s.dead);
 
-  if (Math.random() < dt * S.speed) puff(S.x + pick([-1.7, 1.7]), .3, 3.2, 1, DUST, 2.5, .6);
+  const offRoad = Math.abs(S.x) > ROAD_HALF;
+  if (!S.air && Math.random() < dt * S.speed * (offRoad ? 2 : 1)) puff(S.x + pick([-1.7, 1.7]), S.y + .3, 3.2, 1, DUST, 2.5, .6);
   tank.position.x = S.x;
   tank.rotation.y = -S.vx * .012;
   tank.rotation.z = -S.vx * .003;
-  tank.position.y = calm ? 0 : Math.sin(S.dist * .7) * .03;
+  tank.position.y = S.y + (calm || S.air ? 0 : Math.sin(S.dist * .7) * (offRoad ? .1 : .03));
+  if (S.air) tank.rotation.x = calm ? 0 : S.flight / (2 * LAUNCH / GRAVITY) * Math.PI * 4;   // two backflips
+  else {
+    const slope = Math.atan((groundHeight(S.x, -2.5) - groundHeight(S.x, 2.5)) / 5);
+    tank.rotation.x %= Math.PI * 2;
+    if (tank.rotation.x > Math.PI) tank.rotation.x -= Math.PI * 2;
+    tank.rotation.x += (slope - tank.rotation.x) * Math.min(1, dt * 8);
+  }
   turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
 
   scroll(S.speed * dt);
-  if (S.armour <= 0) gameOver();
 }
 function scroll(d) {
   dashes.position.z = (dashes.position.z + d) % 11;
@@ -487,15 +554,17 @@ function moveParticles(dt, speed) {
 }
 function draw() {
   const k = calm ? 0 : shake * .45;
-  camera.position.set(S.x * .65 + rand(-k, k), 8.5 + rand(-k, k), 15);
-  camera.lookAt(S.x * .75, 1.5, -14);
+  // on the road the camera lags towards the middle; off road it stays with the tank
+  const lag = Math.max(-ROAD_HALF, Math.min(ROAD_HALF, S.x)), up = S.y * .92;
+  camera.position.set(S.x - lag * .35 + rand(-k, k), 8.5 + up + rand(-k, k), 15);
+  camera.lookAt(S.x - lag * .25, 1.5 + up, -14);
+  sunLight.position.set(S.x, 0, -30).add(SUN);
+  sunLight.target.position.set(S.x, 0, -30);
   renderer.render(scene, camera);
 }
 function hud() {
   $('money').textContent = cash(S.money);
   $('combo').textContent = S.combo > 1 ? `${S.combo} hit combo, x${multiplier()} money` : '';
-  $('armour').style.transform = `scaleX(${Math.max(0, S.armour) / 100})`;
-  $('armour').style.background = S.armour > 50 ? '#7fd13b' : S.armour > 25 ? '#ffc93c' : '#ff4a2f';
   $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
   $('speed').textContent = Math.round(S.speed * 1.4) + ' mph';
   document.querySelectorAll('#shop button').forEach((b, i) => {
@@ -516,15 +585,7 @@ function play() {
 }
 function pause() {
   if (state !== 'play') return;
-  state = 'paused'; show('Paused', 'The motorway is waiting.', 'Press W to keep driving');
-}
-let overAt = 0;
-function gameOver() {
-  state = 'over'; overAt = performance.now();
-  puff(S.x, 2, 0, 120, FIRE, 22, 1.4); boom(500, 1, 1);
-  const record = S.earned > best;
-  if (record) { best = S.earned; try { localStorage.setItem('mn-best', best); } catch {} }
-  show('Tank destroyed', `You earned ${cash(S.earned)} and wrecked ${S.wrecked} vehicles.\n${record ? 'That is a new record!' : 'Your record is ' + cash(best) + '.'}`, 'Press W to drive again');
+  state = 'paused'; show('Paused', `You have earned ${cash(S.earned)} and wrecked ${S.wrecked} vehicles.\nYour record is ${cash(best)}.`, 'Press W to keep driving');
 }
 $('go').onclick = play;
 document.querySelectorAll('#shop button').forEach(b => b.onclick = () => { buy(b.dataset.up); b.blur(); });
@@ -535,10 +596,9 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyP' || e.code === 'Escape') state === 'paused' ? play() : pause();
   if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
-  const n = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
-  if (n >= 0) buy(['engine', 'cannon', 'repair'][n]);
-  // short delay so holding fire when you die doesn't skip the results
-  if (['KeyW', 'Space', 'Enter'].includes(e.code) && state !== 'play' && performance.now() - overAt > 700) { e.preventDefault(); play(); }
+  const n = ['Digit1', 'Digit2'].indexOf(e.code);
+  if (n >= 0) buy(['engine', 'cannon'][n]);
+  if (['KeyW', 'Space', 'Enter'].includes(e.code) && state !== 'play') { e.preventDefault(); play(); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; pause(); });
