@@ -52,7 +52,7 @@
   <p id="text"></p>
   <div id="modes">
     <button data-mode="destruction"><b>1. Destruction mode</b>Smash cars for money. Watch out for mines and steel traps.</button>
-    <button data-mode="stunt"><b>2. Stunt mode</b>A stunt run with lots of jumps. Do tricks in the air for big money.</button>
+    <button data-mode="stunt"><b>2. Stunt mode</b>An endless run of jumps and loop-the-loops. Do tricks in the air for big money.</button>
   </div>
   <button id="go" hidden>Press W to keep driving</button>
   <button id="back" hidden>Change mode</button>
@@ -93,6 +93,9 @@ const RAMPS = {               // power = how hard it throws you upwards
   big:    { power: 42, len: 12, tilt: .34, color: 0xd8261a, chance: 17 },
 };
 const RAMP_WIDTH = 7;
+const LOOP_CHANCE = .3;       // how often a loop-the-loop turns up on the stunt run (0 = never, 1 = all the time)
+const LOOP_SIZE = 12;         // radius
+const LOOP_PAY = 2000;
 
 // ---------- Scene ----------
 const $ = id => document.getElementById(id);
@@ -333,6 +336,7 @@ function ding(notes) {
 }
 
 // ---------- Game state ----------
+let loopView = 0, loopAt = new THREE.Vector3();   // camera: 0 = behind the tank, 1 = watching the loop from the side
 let S, mode = 'destruction', state = 'menu', traffic = [], mines = [], shells = [], shake = 0;
 const keys = {};
 const bestKey = { destruction: 'mn-best', stunt: 'mn-best-stunt' }, best = { destruction: 0, stunt: 0 };   // one record per mode
@@ -340,8 +344,8 @@ try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } 
 
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
-  traffic = []; mines = []; shells = []; shake = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, dist: 0, wrecked: 0,
+  traffic = []; mines = []; shells = []; shake = 0; loopView = 0;
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: { engine: 0, cannon: 0, launch: 0 } };
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
   $('second').dataset.up = mode === 'stunt' ? 'launch' : 'cannon';
@@ -374,6 +378,12 @@ function buildRun() {   // keeps adding jumps as they come into view, forever
   while (S.nextJump - S.dist < -FAR) {
     const z = S.dist - S.nextJump, first = S.jumpNo === 0;
     const x = first ? 0 : pick([-8, 0, 8].filter(o => o !== S.lastRamp));
+    const loopNext = ++S.sinceLoop > 3 && Math.random() < LOOP_CHANCE;
+    if (loopNext) {   // one small jump, a clear run-up, then the loop
+      addRamp('small', x, z); addLoop(z - JUMP_GAP * 2);
+      S.sinceLoop = 0; S.lastRamp = x; S.jumpNo++; S.nextJump += JUMP_GAP * 3;
+      continue;
+    }
     addRamp(first ? 'medium' : rollFrom(RAMPS), x, z);
     if (!first && Math.random() < .45) addRamp(rollFrom(RAMPS), pick([-8, 0, 8].filter(o => o !== x)), z);
     if (S.jumpNo % 2)   // parked cars to jump over
@@ -391,6 +401,51 @@ function addRamp(size, x, z) {
   for (const s of [-1, 1]) part(mesh, BOX, 0x3b1d12, .4, height, .4, s * (RAMP_WIDTH / 2 - .4), height / 2 - .2, -ramp.len / 2 + .5);
   mesh.position.set(x, 0, z);
   scene.add(mesh); mines.push({ mesh, ramp, height });
+}
+// where the track is, a radians around the loop. It drifts sideways so the way out misses the way in.
+const loopX = a => -4 + 8 * a / (Math.PI * 2);
+const trackMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true });
+let loopGeo;
+function addLoop(z) {
+  const mesh = new THREE.Group(), R = LOOP_SIZE;
+  if (!loopGeo) {
+    const pos = [], col = [], N = 56, edge = [[], []];
+    const at = (i, side) => { const a = i / N * Math.PI * 2; return [loopX(a) + side * 3.3, R * (1 - Math.cos(a)) + .06, -R * Math.sin(a)]; };
+    for (let i = 0; i < N; i++) {
+      const [a, b, c, d] = [at(i, -1), at(i, 1), at(i + 1, -1), at(i + 1, 1)];
+      pos.push(...a, ...b, ...c, ...b, ...d, ...c);
+      const k = new THREE.Color(i % 4 < 2 ? 0xff7a2f : 0xffc93c);
+      for (let j = 0; j < 6; j++) col.push(k.r, k.g, k.b);
+    }
+    for (let i = 0; i <= N; i++) { edge[0].push(new THREE.Vector3(...at(i, -1))); edge[1].push(new THREE.Vector3(...at(i, 1))); }
+    const track = new THREE.BufferGeometry();
+    track.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    track.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    track.computeVertexNormals();
+    loopGeo = { track, rails: edge.map(e => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(e), 90, .28, 6)) };
+  }
+  const track = new THREE.Mesh(loopGeo.track, trackMat);
+  track.castShadow = true; mesh.add(track);
+  for (const g of loopGeo.rails) part(mesh, g, 0xd8261a, 1, 1, 1, 0, 0, 0);
+  for (const s of [-1, 1]) part(mesh, BOX, 0x3b1d12, .8, R * 2 + 1.4, .8, s * 9.5, R + .7, 0);   // frame holding it up
+  part(mesh, BOX, 0x3b1d12, 19.8, .8, .8, 0, R * 2 + 1, 0);
+  mesh.position.set(0, 0, z);
+  scene.add(mesh); mines.push({ mesh, loop: true });
+}
+function driveLoop(dt) {   // moves the tank around the loop, and returns how far the world should scroll
+  const L = S.loop, R = LOOP_SIZE, z = L.m.mesh.position.z;
+  L.a = Math.min(Math.PI * 2, L.a + Math.max(40, S.speed) / R * dt);
+  S.x = loopX(L.a) + L.off * Math.max(0, 1 - L.a);
+  const r = R - .5 * Math.sin(L.a / 2);   // slightly inside the track, so the tank's ends don't poke through
+  S.y = R - r * Math.cos(L.a);
+  const move = r * Math.sin(L.a) - z;
+  if (L.a >= Math.PI * 2) {
+    S.loop = null; S.y = 0; S.pitch = 0;
+    earn(LOOP_PAY, new THREE.Vector3(S.x, 5, 0));
+    popup('Loop-the-loop!', new THREE.Vector3(S.x, 8, 0));
+    ding([659, 784, 988, 1319]);
+  }
+  return move;
 }
 function addMine() {
   const mesh = new THREE.Group();
@@ -528,12 +583,19 @@ function step(dt) {
   const cruise = 42 + S.lv.engine * 6;
   const target = brake ? 26 : gas ? cruise * 1.15 : 34;   // always moving, and always faster than the cars ahead
   S.speed += (target - S.speed) * Math.min(1, dt * (brake ? 3 : gas ? 1.6 : .8));
-  S.vx += (((right ? 1 : 0) - (left ? 1 : 0)) * 19 * Math.min(1, S.speed / 15) - S.vx) * Math.min(1, dt * 9);
+  // a loop coming up pulls the tank into line with its entrance
+  const nextLoop = !S.air && !S.loop && mines.find(m => m.loop && !m.done && m.mesh.position.z > -34);
+  if (nextLoop) S.x += (loopX(0) - S.x) * Math.min(1, dt * 9);
+  S.vx += (((right ? 1 : 0) - (left ? 1 : 0)) * 19 * (nextLoop || S.loop ? 0 : 1) - S.vx) * Math.min(1, dt * 9);
   const edge = mode === 'stunt' ? ROAD_HALF - 2 : DESERT_HALF;   // no going off road on the stunt run
+  if (S.loop) S.vx = 0;
   S.x += S.vx * dt;
   if (Math.abs(S.x) > edge) { S.x = Math.sign(S.x) * edge; S.vx = 0; }
+  const move = S.loop ? driveLoop(dt) : S.speed * dt;   // how far the world scrolls this frame
+  S.dist += move;
   const ground = groundHeight(S.x, 0);
-  if (S.air) {
+  if (S.loop) { /* driveLoop has placed the tank */ }
+  else if (S.air) {
     if (S.roll > 0 && (S.roll -= dt) <= 0) {
       S.roll = 0; finishTrick(ROLL_PAY);
     }
@@ -543,10 +605,9 @@ function step(dt) {
     S.vy -= GRAVITY * dt; S.y += S.vy * dt;
     if (S.vy < 0 && S.y <= ground) { S.y = ground; land(); }
   } else S.y += (ground - S.y) * Math.min(1, dt * 22);
-  S.dist += S.speed * dt;
   S.comboT -= dt; if (S.comboT <= 0) S.combo = 0;
   S.reload = Math.max(0, S.reload - dt);
-  if (keys.Space && S.reload === 0) fire();
+  if (keys.Space && S.reload === 0 && !S.loop) fire();
 
   // new traffic and mines, or the next part of the stunt run
   if (mode === 'stunt') buildRun();
@@ -564,7 +625,7 @@ function step(dt) {
 
   for (const c of traffic) {
     const p = c.mesh.position;
-    p.z += (S.speed - c.v) * dt;
+    p.z += move - c.v * dt;
     if (c.wreck) {
       c.age += dt; c.vy -= 26 * dt;
       p.x += c.vx * dt; p.y += c.vy * dt;
@@ -586,10 +647,14 @@ function step(dt) {
   }
   for (const m of mines) {
     const p = m.mesh.position;
-    p.z += S.speed * dt;
+    p.z += move;
     if (m.lamp) m.lamp.visible = performance.now() % 400 < 220;
     if (m.ramp && !S.air && Math.abs(p.x - S.x) < RAMP_WIDTH / 2 + 1 && rampProgress(m, 0) > .75 && rampProgress(m, 0) < 1.4) launch(m.ramp.power);
-    if (m.ramp) continue;
+    if (m.loop && !m.done && !S.loop && p.z >= 0) {
+      m.done = true;   // fly over it and you miss it
+      if (!S.air) { S.loop = { m, a: 0, off: S.x - loopX(0) }; loopAt = p; boom(1200, .7, .5); }
+    }
+    if (m.ramp || m.loop) continue;
     if (!m.dead && S.y < 1 && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
   }
   for (const s of scenery) {
@@ -614,7 +679,7 @@ function step(dt) {
     };
     if (p.y < 4.5) {
     for (const c of traffic) if (!c.wreck) test(c, c.w / 2 + .6, c.len / 2);
-    for (const m of mines) if (!m.dead && !m.trap && !m.ramp) test(m, 1.7, 1);
+    for (const m of mines) if (!m.dead && !m.trap && !m.ramp && !m.loop) test(m, 1.7, 1);
     for (const c of scenery) if (c.userData.kind === 'cactus' && !c.userData.fly) test({ mesh: c, cactus: c }, 1.5, 1);
     }
     if (hit) { s.dead = true; hit.cactus ? smashCactus(hit.cactus) : hit.type ? wreck(hit, 'shot') : popMine(hit, false); }
@@ -627,7 +692,7 @@ function step(dt) {
   shells = keep(shells, s => s.dead);
 
   const offRoad = Math.abs(S.x) > ROAD_HALF;
-  if (!S.air && Math.random() < dt * S.speed * (offRoad ? 2 : 1)) puff(S.x + pick([-1.7, 1.7]), S.y + .3, 3.2, 1, DUST, 2.5, .6);
+  if (!S.air && !S.loop && Math.random() < dt * S.speed * (offRoad ? 2 : 1)) puff(S.x + pick([-1.7, 1.7]), S.y + .3, 3.2, 1, DUST, 2.5, .6);
   tank.position.x = S.x;
   tank.rotation.y = -S.vx * .012;
   tank.rotation.z = -S.vx * .003 - (S.roll > 0 ? (1 - S.roll / ROLL_TIME) * Math.PI * 2 : 0);
@@ -638,7 +703,9 @@ function step(dt) {
   tank.rotation.x = S.pitch + (S.flip > 0 ? S.flipDir * (1 - S.flip / FLIP_TIME) * Math.PI * 2 : 0);
   turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
 
-  scroll(S.speed * dt);
+  if (S.loop) { tank.rotation.x = S.loop.a; tank.rotation.z = 0; }
+  loopView = Math.max(0, Math.min(1, loopView + (S.loop ? 3 : -2) * dt));
+  scroll(move);
 }
 function scroll(d) {
   dashes.position.z = (dashes.position.z + d) % 11;
@@ -662,7 +729,13 @@ function draw() {
   // on the road the camera lags towards the middle; off road it stays with the tank
   const lag = Math.max(-ROAD_HALF, Math.min(ROAD_HALF, S.x)), up = S.y * .92;
   camera.position.set(S.x - lag * .35 + rand(-k, k), 8.5 + up + rand(-k, k), 15);
-  camera.lookAt(S.x - lag * .25, 1.5 + up, -14);
+  const look = new THREE.Vector3(S.x - lag * .25, 1.5 + up, -14);
+  if (loopView > 0) {
+    const t = loopView * loopView * (3 - 2 * loopView);
+    camera.position.lerp(new THREE.Vector3(loopAt.x + 30, 13, loopAt.z + 26), t);
+    look.lerp(new THREE.Vector3(loopAt.x, LOOP_SIZE, loopAt.z), t);
+  }
+  camera.lookAt(look);
   sunLight.position.set(S.x, 0, -30).add(SUN);
   sunLight.target.position.set(S.x, 0, -30);
   renderer.render(scene, camera);
