@@ -50,6 +50,26 @@
   #leave { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #3b1d12; color: #fff4df; font-size: 17px; font-weight: 600; padding: 7px 18px; opacity: .8; }
   #leave:hover { background: #ffe04a; color: #2a120a; opacity: 1; }
   #screen:not([hidden]) ~ #leave { display: none; }   /* only while driving: the other screens have their own way back */
+  #openStore { background: #ffe04a; color: #2a120a; font-size: 26px; font-weight: 800; padding: 10px 44px; margin: -8px 0 20px; }
+  #openStore:hover { background: #fff4df; }
+  #openStore[hidden], #store[hidden], #buy[hidden] { display: none; }
+  .inStore .hud, .inStore #shop, .inStore #leave { display: none; }
+  #store { position: fixed; top: 0; right: 0; bottom: 0; width: 440px; background: rgba(59, 29, 18, .9); padding: 20px; display: flex; flex-direction: column; }
+  #storeTop { display: flex; justify-content: space-between; align-items: baseline; font-size: 40px; font-weight: 800; line-height: 1; }
+  #bank { color: #ffe04a; font-variant-numeric: tabular-nums; }
+  #store p { margin: 8px 0 4px; font-size: 16px; }
+  #storeItems { flex: 1; min-height: 0; overflow-y: auto; padding: 3px; }
+  #store h2 { font-size: 22px; margin: 14px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid button { background: #6b3a24; color: #fff4df; padding: 9px 10px; font-size: 16px; text-align: left; }
+  .grid button:hover { background: #84492e; }
+  .grid button.on { background: #ffe04a; color: #2a120a; }
+  .grid b { display: block; }
+  .grid i { display: inline-block; width: 13px; height: 13px; margin-right: 6px; border: 1px solid #fff4df; vertical-align: -1px; }
+  #buy, #closeStore { font-size: 21px; font-weight: 800; padding: 12px; margin-top: 12px; background: #ff7a2f; color: #2a120a; }
+  #buy:disabled { background: #6b3a24; color: #e5cdb4; cursor: default; }
+  #closeStore { background: #fff4df; }
+  @media (max-width: 760px) { #store { top: 45%; width: auto; left: 0; padding: 12px; } #storeTop { font-size: 28px; } }
   @media (max-width: 560px) { #modes { grid-template-columns: minmax(0, 320px); } }
   @media (max-height: 620px) { #screen h1 { font-size: clamp(36px, 7vw, 64px); margin-bottom: 10px; } #screen p { font-size: 18px; margin-bottom: 14px; } #modes button { padding: 12px; font-size: 16px; } }
   button:focus-visible { outline: 3px solid #fff4df; outline-offset: 3px; }
@@ -69,6 +89,7 @@
     <button data-mode="stunt"><b>2. Stunt mode</b>An endless run of jumps and loop-the-loops. Do tricks in the air for big money.</button>
     <button data-mode="race"><b>3. Race mode</b>Race and battle your friends online with 15 lives. Bots fill empty places.</button>
   </div>
+  <button id="openStore">Shop</button>
   <p id="text"></p>
   <div id="lobby" hidden>
     <div id="lobbyStart">
@@ -86,6 +107,13 @@
   <button id="back" hidden>Change mode</button>
 </div>
 <button id="leave">Leave</button>
+<div id="store" hidden>
+  <div id="storeTop"><span>Shop</span><span id="bank"></span></div>
+  <p>Everything you earn goes in your bank. Click something to try it on.</p>
+  <div id="storeItems"></div>
+  <button id="buy" hidden></button>
+  <button id="closeStore">Back</button>
+</div>
 
 <script src="three.min.js"></script>
 <script>
@@ -279,6 +307,20 @@ const barrel = part(turret, CYL, 0x5f6637, .2, 4, .2, 0, .5, -2.8);
 barrel.rotation.x = Math.PI / 2;
 const muzzle = part(turret, CYL, 0x3a382f, .3, .6, .3, 0, .5, -4.8);
 muzzle.rotation.x = Math.PI / 2;
+
+const HULL = [0x6d7440, 0x7f8749, 0x8a9250, 0x747c42, 0x5f6637, 0x585c3c];
+function tintTank(group, color) {   // null = army green
+  group.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.userData.base === undefined) o.userData.base = o.material.color.getHex();
+    const base = o.userData.base;
+    if (!HULL.includes(base)) return;
+    const shade = (base >> 8 & 255) / 0x87;   // keep the light and dark parts of the tank
+    const c = new THREE.Color(color === null ? base : color);
+    if (color !== null) c.setRGB(Math.min(1, c.r * shade), Math.min(1, c.g * shade), Math.min(1, c.b * shade));
+    o.material = mat(c.getHex());
+  });
+}
 
 // ---------- Traffic ----------
 const PAINT = [0xd8412f, 0x2f7fb8, 0xf2efe6, 0x3b9c8f, 0xe6813a, 0x7a4b8c, 0x30343b];
@@ -507,7 +549,7 @@ const multiplier = () => Math.min(5, 1 + Math.floor(S.combo / 4));
 function earn(n, pos) {
   if (mode === 'race') return;   // races are for places, not money
   n *= multiplier();
-  S.money += n; S.earned += n;
+  S.money += n; S.earned += n; addToBank(n);
   if (S.earned > best[mode]) { best[mode] = S.earned; try { localStorage.setItem(bestKey[mode], S.earned); } catch {} }
   popup('+' + cash(n), pos);
 }
@@ -596,7 +638,7 @@ const reloadTime = () => .8 * Math.pow(.78, S.lv.cannon);
 function fire() {
   S.reload = reloadTime();
   if (mode === 'race') { readMe(); shake = Math.max(shake, .3); return raceFire(R.me); }
-  const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: 0xffe89a }));
+  const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: shellColor() }));
   mesh.scale.set(.32, .32, 1.1);
   mesh.position.set(S.x, S.y + 2, -5.5);
   scene.add(mesh); shells.push({ mesh, vy: -S.y * 1.7 });   // fired from the air, shells angle down
@@ -784,6 +826,7 @@ function draw() {
   camera.up.set(0, cos, sin);
   camera.position.copy(from(S.x - lag * .35 + rand(-k, k), mix(8.5, 6) + rand(-k, k), -mix(15, 7.5)));
   camera.lookAt(from(S.x - lag * .25, mix(1.5, 2), mix(14, 5)));
+  if (state === 'shop') storeCamera();
   sky.position.copy(camera.position);
   sunLight.position.set(S.x, 0, -30).add(SUN);
   sunLight.target.position.set(S.x, 0, -30);
@@ -812,7 +855,7 @@ Ramps and rocks launch you into the sky. In the air: Q barrel roll, E front flip
 function show(title, text) {
   const menu = state === 'menu';
   $('title').textContent = title; $('text').textContent = text; $('screen').hidden = false;
-  $('modes').hidden = !menu; $('back').hidden = menu; $('lobby').hidden = state !== 'lobby';
+  $('modes').hidden = $('openStore').hidden = !menu; $('back').hidden = menu; $('lobby').hidden = state !== 'lobby';
   $('go').hidden = menu || state === 'lobby';
   $('go').textContent = state === 'raceover' ? 'Race again' : 'Press W to keep driving';
 }
@@ -826,6 +869,7 @@ function start(m) {
   mode = m; reset(); play();
 }
 function menu() {
+  if (typeof leaveStore === 'function') leaveStore();
   if (window.leaveRoom) { leaveRoom(); clearRace(); }
   if (mode === 'race') mode = 'destruction';
   state = 'menu'; reset(); show('Motorway Nightmare', HELP);
@@ -846,6 +890,7 @@ addEventListener('keydown', e => {
   if (state === 'play' && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault();
   if (e.repeat) return;
   keys[e.code] = true;
+  if (state === 'shop' && e.code === 'Escape') return menu();
   if (e.code === 'KeyP' || e.code === 'Escape') state === 'paused' ? play() : pause();
   if (e.code === 'KeyQ') barrelRoll();
   if (e.code === 'KeyE') flip(-1);
@@ -879,5 +924,6 @@ menu();
 requestAnimationFrame(frame);
 </script>
 <script src="race.js"></script>
+<script src="store.js"></script>
 </body>
 </html>

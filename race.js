@@ -14,7 +14,7 @@ const TRICK_BOOST = .7;                // seconds of boost from finishing a tric
 const BOT_SKILL = [.95, .98, 1.01];    // how fast each bot drives (1 = the same as you holding W)
 const BOT_MISTAKES = .18;              // how often a bot doesn't look where it's going
 const RACERS = [
-  { name: 'Green', color: 0x7f8749 }, { name: 'Red', color: 0xd8412f },
+  { name: 'Green', color: null }, { name: 'Red', color: 0xd8412f },
   { name: 'Blue', color: 0x2f7fb8 }, { name: 'Yellow', color: 0xffc93c },
 ];
 const GRID = [-9, -3, 3, 9];
@@ -183,7 +183,7 @@ function ram(a, dt) {   // a is one of our tanks: bump it off anything it touche
 }
 
 function raceFire(r) {   // shells that belong to our tanks do damage; everyone else's are just for show
-  const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: 0xffe89a }));
+  const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: r.kind === 'me' ? shellColor() : 0xffe89a }));
   mesh.scale.set(.32, .32, 1.1);
   scene.add(mesh);
   R.shells.push({ mesh, by: r, live: ours(r), d: r.d + 5.5, x: r.x, y: r.y + 2, v: r.v + 170, vy: -r.y * 1.7, left: 230 });
@@ -229,17 +229,6 @@ function addLabel(r) {
 }
 
 // ---------- Racers ----------
-const HULL = [0x6d7440, 0x7f8749, 0x8a9250, 0x747c42, 0x5f6637, 0x585c3c];
-function paint(group, slot) {
-  group.traverse(o => {
-    if (!o.isMesh) return;
-    if (o.userData.base === undefined) o.userData.base = o.material.color.getHex();
-    const base = o.userData.base;
-    if (!HULL.includes(base)) return;
-    const shade = (base >> 8 & 255) / 0x87;   // keep the light and dark parts of the tank
-    o.material = mat(slot === 0 ? base : new THREE.Color(RACERS[slot].color).multiplyScalar(Math.min(1.05, shade)).getHex());
-  });
-}
 function clearRace() {
   if (R) {
     for (const r of R.racers) {
@@ -250,7 +239,7 @@ function clearRace() {
   }
   tank.visible = true;
   R = null;
-  paint(tank, 0);
+  if (window.dressTank) dressTank();
   $('big').textContent = '';
 }
 function beginRace(seed, friends, me, online) {   // friends = the slots taken by real people
@@ -262,13 +251,13 @@ function beginRace(seed, friends, me, online) {   // friends = the slots taken b
     const r = { slot, d: 0, x: GRID[slot], y: 0, rx: 0, rz: 0, v: 0, vx: 0, finish: null, out: null, lives: LIVES, safe: 0, bumped: {}, kind: slot === me ? 'me' : friends.includes(slot) ? 'friend' : 'bot' };
     if (r.kind === 'bot') Object.assign(r, { v: 34, vy: 0, air: false, boost: 0, row: 0, planned: -1, goal: r.x, hits: new Set(), chase: 0, chaseX: 0, reload: rand(...BOT_RELOAD), skill: (BOT_SKILL[slot - 1] || 1) * rand(.98, 1.02) });
     if (r.kind !== 'me') { r.at = performance.now(); r.last = { d: 0, x: r.x, y: 0, rx: 0, rz: 0, v: 0 }; }
-    if (r.kind !== 'me') { r.mesh = tank.clone(true); paint(r.mesh, slot); r.mesh.rotation.set(0, 0, 0); r.mesh.position.set(r.x, 0, 0); scene.add(r.mesh); addLabel(r); }
+    if (r.kind !== 'me') { r.mesh = tank.clone(true); wearTopper(r.mesh, r.topper = 'none'); tintTank(r.mesh, RACERS[slot].color); r.mesh.rotation.set(0, 0, 0); r.mesh.position.set(r.x, 0, 0); scene.add(r.mesh); addLabel(r); }
     else R.me = r;
     R.racers.push(r);
   });
   reset();
   S.x = GRID[me]; tank.position.x = S.x;
-  paint(tank, me);
+  tintTank(tank, RACERS[me].color);   // race colours show who is who, but you keep your topper
   buildRace();
   play();
 }
@@ -325,7 +314,7 @@ function raceFrame(real) {
   if (room && R.online && R.sent > 1 / 15) {
     R.sent = 0;
     const turned = v => Math.round(v * 100) / 100;
-    const report = (r, rx, rz, v) => send({ t: 's', slot: r.slot, d: turned(r.d), x: turned(r.x), y: turned(r.y), rx: turned(rx), rz: turned(rz), v: turned(v), f: r.finish, l: r.lives, o: r.out });
+    const report = (r, rx, rz, v) => send({ t: 's', slot: r.slot, d: turned(r.d), x: turned(r.x), y: turned(r.y), rx: turned(rx), rz: turned(rz), v: turned(v), f: r.finish, l: r.lives, o: r.out, k: r.kind === 'me' ? look.topper : 'none' });
     readMe();
     report(R.me, tank.rotation.x, tank.rotation.z, state === 'play' && R.clock > 0 ? S.speed : 0);
     if (room.host) for (const r of R.racers) if (r.kind === 'bot') report(r, 0, 0, R.clock > 0 ? r.v : 0);
@@ -335,6 +324,7 @@ function raceFrame(real) {
 }
 function finishRace() {
   R.me.finish = R.clock; R.me.d = S.dist;
+  R.prize = PRIZES[order().indexOf(R.me)]; addToBank(R.prize);
   R.record = !bestTime || R.clock < bestTime;
   if (R.record) { bestTime = R.clock; try { localStorage.setItem('mn-best-race', bestTime); } catch {} }
   ding([523, 659, 784, 1047, 1319]);
@@ -352,6 +342,7 @@ function showResults() {
   });
   const busy = R.racers.some(r => r.kind === 'friend' && racing(r));
   let note = R.record ? 'That is your best time!' : bestTime ? `Your best time is ${clock(bestTime)}.` : '';
+  if (R.prize) note += `\nYou won ${cash(R.prize)} to spend in the shop.`;
   if (R.online && !room) note += '\nThe room has closed.';
   else if (room && !room.host) note += '\nWaiting for the person who made the room to start another race.';
   else if (busy) note += '\nYou can race again when your friends finish.';
@@ -424,6 +415,7 @@ function friendMoved(slot, m) {   // never trust what arrives: keep every number
   if (!r || ours(r)) return;
   r.at = performance.now(); r.left = false;
   r.last = { d: number(m.d, 0, RACE_LENGTH + 500), x: number(m.x, -12, 12), y: number(m.y, 0, 200), rx: number(m.rx, -10, 10), rz: number(m.rz, -10, 10), v: number(m.v, 0, 150) };
+  if (typeof m.k === 'string' && m.k !== r.topper) wearTopper(r.mesh, r.topper = m.k);
   const lives = Math.round(number(m.l, 0, LIVES));
   if (lives < r.lives) { r.lives = lives; r.safe = SAFE_TIME; drawLives(r); }
   if (r.out === null && typeof m.o === 'number') { r.out = number(m.o, 0, 3600); explode(r); }
