@@ -44,6 +44,11 @@
   #roomCode { font-size: 84px; line-height: 1; font-weight: 800; letter-spacing: .12em; margin: -8px -.12em 16px 0; color: #ffe04a; user-select: text; }
   #big { top: 24%; left: 0; right: 0; text-align: center; font-size: clamp(60px, 11vw, 130px); font-weight: 800; color: #ffe04a; }
   #dial { right: 20px; bottom: 20px; width: clamp(130px, 17vw, 200px); text-shadow: none; }
+  #tricks { --side: calc(clamp(130px, 17vw, 200px) + 32px); left: var(--side); right: var(--side); bottom: 20px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; opacity: 0; transition: opacity .15s; }
+  #tricks.on { opacity: 1; }
+  #tricks span { background: rgba(59, 29, 18, .85); padding: 4px 10px 4px 5px; font-size: clamp(14px, 1.6vw, 19px); font-weight: 600; white-space: nowrap; text-shadow: none; }
+  #tricks b { display: inline-block; min-width: 1.5em; margin-right: 6px; text-align: center; background: #ffe04a; color: #2a120a; font-weight: 800; }
+  #tricks .doing { background: #ff7a2f; color: #2a120a; }
   #dial svg { display: block; width: 100%; }
   #leave { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #3b1d12; color: #fff4df; font-size: 17px; font-weight: 600; padding: 7px 18px; opacity: .8; }
   #leave:hover { background: #ffe04a; color: #2a120a; opacity: 1; }
@@ -87,6 +92,7 @@
 <div class="hud" id="topRight">Cannon<div class="bar"><i id="reload"></i></div>Boost<div class="bar"><i id="fuel"></i></div><div id="speed"></div></div>
 <div class="hud" id="big"></div>
 <div class="hud" id="dial"></div>
+<div class="hud" id="tricks"></div>
 <div id="screen">
   <h1 id="title">Motorway Nightmare</h1>
   <div id="modes">
@@ -1037,8 +1043,15 @@ function drawDial() {
   $('dialArc').setAttribute('stroke', S.boosting || S.boost > 0 ? '#35c8ff' : '#ff7a2f');
   $('mph').textContent = Math.round(mph);
 }
+// the list of tricks along the bottom, only while you are in the air
+$('tricks').innerHTML = Object.entries(TRICKS).map(([key, t]) => `<span><b>${key.slice(3)}</b>${t.name}</span>`).join('');
+const trickTags = Object.values(TRICKS).map((t, i) => [t, $('tricks').children[i]]);
+function drawTricks() {
+  $('tricks').classList.toggle('on', state === 'play' && S.air);
+  for (const [t, tag] of trickTags) tag.classList.toggle('doing', S.doing.some(d => d.t === t));
+}
 function hud() {
-  drawDial();
+  drawDial(); drawTricks();
   $('fuel').style.transform = `scaleX(${S.fuel / FUEL_MAX})`;
   if (mode === 'race') $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
   if (mode === 'race') return raceHud();
