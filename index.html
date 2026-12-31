@@ -74,6 +74,7 @@ const LAUNCH = 75;            // how hard rocks throw the tank upwards
 const GRAVITY = 26;
 const CAR_LIFT = 28;          // how hard a rammed car is thrown upwards
 const CAR_FLING = 40;         // how much faster than the tank a rammed car flies forwards
+const WRECK_TIME = .6;        // seconds a wrecked car stays after it lands
 const ROLL_TIME = .7;         // seconds for one barrel roll
 const ROLL_PAY = 250;
 
@@ -493,8 +494,14 @@ function step(dt) {
       p.x += c.vx * dt; p.y += c.vy * dt;
       c.mesh.rotation.x += c.spin[0] * dt; c.mesh.rotation.y += c.spin[1] * dt; c.mesh.rotation.z += c.spin[2] * dt;
       if (p.y < .4 && c.vy < 0) { // bounce and skid
+        if (c.landed === undefined) c.landed = c.age;
         p.y = .4; c.vy *= -.4; c.v *= .6; c.vx *= .7; c.spin = c.spin.map(s => s * .6);
         if (c.age < 2.5) puff(p.x, .5, p.z, 5, DUST, 5, .7);
+      }
+      if (c.landed !== undefined) {   // shrink away quickly, then despawn
+        const leftOver = c.landed + WRECK_TIME - c.age;
+        c.mesh.scale.setScalar(Math.max(.01, Math.min(1, leftOver / .25)));
+        if (leftOver <= 0) { c.gone = true; puff(p.x, 1, p.z, 8, DUST, 5, .7); }
       }
       // flying wrecks knock out other cars
       if (c.age < (c.rammed ? 3 : 1.5) && p.y < 3) for (const o of traffic)
@@ -537,7 +544,7 @@ function step(dt) {
     if (p.z < FAR + 40) s.dead = true;
   }
   const keep = (list, gone) => list.filter(o => { const g = gone(o); if (g) scene.remove(o.mesh); return !g; });
-  traffic = keep(traffic, c => c.mesh.position.z > 30 || c.mesh.position.z < FAR - 150 || c.age > 6);
+  traffic = keep(traffic, c => c.gone || c.mesh.position.z > 30 || c.mesh.position.z < FAR - 150 || c.age > 6);
   mines = keep(mines, m => m.dead || m.mesh.position.z > 25);
   shells = keep(shells, s => s.dead);
 
