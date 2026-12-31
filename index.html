@@ -121,13 +121,16 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-{ // sky gradient
-  const c = document.createElement('canvas'); c.width = 2; c.height = 256;
-  const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#3f86a8'); grad.addColorStop(.35, '#a9c4b0');
-  grad.addColorStop(.55, '#f3c088'); grad.addColorStop(1, '#f3c088');
-  g.fillStyle = grad; g.fillRect(0, 0, 2, 256);
-  scene.background = new THREE.CanvasTexture(c);
+let sky;
+{ // sky: a big ball around the camera, so it turns over properly in a loop
+  const c = document.createElement('canvas'); c.width = 2; c.height = 512;
+  const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(.36, '#3f86a8'); grad.addColorStop(.45, '#a9c4b0');
+  grad.addColorStop(.5, '#f3c088'); grad.addColorStop(1, '#f3c088');
+  g.fillStyle = grad; g.fillRect(0, 0, 2, 512);
+  sky = new THREE.Mesh(new THREE.SphereGeometry(600, 24, 24), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), side: THREE.BackSide, fog: false, depthWrite: false }));
+  sky.renderOrder = -1; sky.frustumCulled = false;
+  scene.add(sky);
 }
 scene.add(new THREE.HemisphereLight(0xfff0d8, 0xb5713c, 0.65));
 const sunLight = new THREE.DirectionalLight(0xffe2b0, 0.85);
@@ -336,7 +339,7 @@ function ding(notes) {
 }
 
 // ---------- Game state ----------
-let loopView = 0, loopAt = new THREE.Vector3();   // camera: 0 = behind the tank, 1 = watching the loop from the side
+let loopView = 0;   // 0 = normal camera, 1 = tucked in close behind the tank so it fits inside a loop
 let S, mode = 'destruction', state = 'menu', traffic = [], mines = [], shells = [], shake = 0;
 const keys = {};
 const bestKey = { destruction: 'mn-best', stunt: 'mn-best-stunt' }, best = { destruction: 0, stunt: 0 };   // one record per mode
@@ -652,7 +655,7 @@ function step(dt) {
     if (m.ramp && !S.air && Math.abs(p.x - S.x) < RAMP_WIDTH / 2 + 1 && rampProgress(m, 0) > .75 && rampProgress(m, 0) < 1.4) launch(m.ramp.power);
     if (m.loop && !m.done && !S.loop && p.z >= 0) {
       m.done = true;   // fly over it and you miss it
-      if (!S.air) { S.loop = { m, a: 0, off: S.x - loopX(0) }; loopAt = p; boom(1200, .7, .5); }
+      if (!S.air) { S.loop = { m, a: 0, off: S.x - loopX(0) }; boom(1200, .7, .5); }
     }
     if (m.ramp || m.loop) continue;
     if (!m.dead && S.y < 1 && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
@@ -704,7 +707,7 @@ function step(dt) {
   turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
 
   if (S.loop) { tank.rotation.x = S.loop.a; tank.rotation.z = 0; }
-  loopView = Math.max(0, Math.min(1, loopView + (S.loop ? 3 : -2) * dt));
+  loopView = Math.max(0, Math.min(1, loopView + (S.loop || (nextLoop && nextLoop.mesh.position.z > -20) ? 2.5 : -1.6) * dt));
   scroll(move);
 }
 function scroll(d) {
@@ -727,15 +730,15 @@ function moveParticles(dt, speed) {
 function draw() {
   const k = calm ? 0 : shake * .45;
   // on the road the camera lags towards the middle; off road it stays with the tank
-  const lag = Math.max(-ROAD_HALF, Math.min(ROAD_HALF, S.x)), up = S.y * .92;
-  camera.position.set(S.x - lag * .35 + rand(-k, k), 8.5 + up + rand(-k, k), 15);
-  const look = new THREE.Vector3(S.x - lag * .25, 1.5 + up, -14);
-  if (loopView > 0) {
-    const t = loopView * loopView * (3 - 2 * loopView);
-    camera.position.lerp(new THREE.Vector3(loopAt.x + 30, 13, loopAt.z + 26), t);
-    look.lerp(new THREE.Vector3(loopAt.x, LOOP_SIZE, loopAt.z), t);
-  }
-  camera.lookAt(look);
+  const t = loopView * loopView * (3 - 2 * loopView), mix = (a, b) => a + (b - a) * t;
+  const lag = Math.max(-ROAD_HALF, Math.min(ROAD_HALF, S.x)) * (1 - t), base = S.y * mix(.92, 1);
+  // always behind the tank: in a loop, "behind" and "up" turn with it
+  const a = S.loop && !calm ? S.loop.a : 0, sin = Math.sin(a), cos = Math.cos(a);
+  const from = (x, up, ahead) => new THREE.Vector3(x, base + up * cos + ahead * sin, up * sin - ahead * cos);
+  camera.up.set(0, cos, sin);
+  camera.position.copy(from(S.x - lag * .35 + rand(-k, k), mix(8.5, 6) + rand(-k, k), -mix(15, 7.5)));
+  camera.lookAt(from(S.x - lag * .25, mix(1.5, 2), mix(14, 5)));
+  sky.position.copy(camera.position);
   sunLight.position.set(S.x, 0, -30).add(SUN);
   sunLight.target.position.set(S.x, 0, -30);
   renderer.render(scene, camera);
