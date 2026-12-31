@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motorway Nightmare</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e9a765; color: #fff4df;
+    font-family: "Avenir Next Condensed", "Arial Narrow", Impact, sans-serif; user-select: none; }
+  canvas { display: block; }
+  .hud { position: fixed; pointer-events: none; text-shadow: 0 2px 0 #3b1d12; }
+  #topLeft { top: 20px; left: 24px; }
+  #money { font-size: 56px; font-weight: 800; line-height: 1; color: #ffe04a; font-variant-numeric: tabular-nums; }
+  #combo { font-size: 26px; font-weight: 700; min-height: 34px; }
+  #topRight { top: 20px; right: 24px; width: 220px; text-align: right; font-size: 20px; font-weight: 600; }
+  .bar { height: 14px; background: #3b1d12; border: 2px solid #3b1d12; margin: 4px 0 10px; }
+  .bar i { display: block; height: 100%; width: 100%; transform-origin: right; }
+  #armour { background: #7fd13b; } #reload { background: #ff7a2f; }
+  #shop { position: fixed; bottom: 20px; left: 0; right: 0; display: flex; justify-content: center; gap: 10px; }
+  button { font: inherit; cursor: pointer; border: 0; }
+  #shop button { background: #3b1d12; color: #fff4df; padding: 10px 16px; font-size: 18px; font-weight: 600; text-align: left; opacity: .6; }
+  #shop button.can { opacity: 1; box-shadow: inset 0 -4px 0 #ffe04a; }
+  #shop span { display: block; color: #ffe04a; }
+  .pop { position: fixed; font-size: 30px; font-weight: 800; color: #ffe04a; text-shadow: 0 2px 0 #3b1d12;
+    pointer-events: none; transform: translate(-50%, -50%); animation: pop .9s ease-out forwards; }
+  .pop.bad { color: #ff5a3c; }
+  @keyframes pop { to { transform: translate(-50%, -130px); opacity: 0; } }
+  #screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 20px; background: rgba(59, 29, 18, .72); }
+  #screen[hidden] { display: none; }
+  h1 { font-size: clamp(44px, 9vw, 110px); line-height: .9; margin: 0 0 18px; font-weight: 800; color: #ffe04a; }
+  #screen p { font-size: 22px; line-height: 1.45; margin: 0 0 24px; max-width: 34em; white-space: pre-line; }
+  #go { background: #ff7a2f; color: #2a120a; font-size: 28px; font-weight: 800; padding: 14px 40px; }
+  #go:hover { background: #ffe04a; }
+</style>
+</head>
+<body>
+<div class="hud" id="topLeft"><div id="money">$0</div><div id="combo"></div></div>
+<div class="hud" id="topRight">Armour<div class="bar"><i id="armour"></i></div>Cannon<div class="bar"><i id="reload"></i></div><div id="speed"></div></div>
+<div id="shop">
+  <button data-up="engine"></button><button data-up="cannon"></button><button data-up="repair"></button>
+</div>
+<div id="screen">
+  <h1 id="title">Motorway Nightmare</h1>
+  <p id="text">Smash into cars to earn money. Oncoming cars on the right pay double.
+Shoot the red mines or steer around them. Steel tank traps can't be shot, so dodge them.
+
+Hold W to drive faster. A and D to steer, S to slow down. Space to shoot.
+1, 2, 3 to buy upgrades. P to pause. M to mute.</p>
+  <button id="go">Press W to drive</button>
+</div>
+
+<script src="three.min.js"></script>
+<script>
+// ---------- Things to tweak ----------
+const VEHICLES = {
+  car:    { pay: 100,  chance: 50, w: 2.2, len: 4.4 },
+  van:    { pay: 200,  chance: 20, w: 2.4, len: 5.6 },
+  lorry:  { pay: 400,  chance: 12, w: 2.8, len: 11 },
+  tanker: { pay: 500,  chance: 8,  w: 2.8, len: 11 },   // explodes and takes out its neighbours
+  gold:   { pay: 1500, chance: 4,  w: 2.2, len: 4.4 },
+};
+// x position, and forward speed (negative = oncoming)
+const LANES = [[-10, 16], [-6, 19], [-2, 22], [2, -30], [6, -27], [10, -24]];
+const MINE_DAMAGE = 25;
+const COMBO_TIME = 2.5;       // seconds to keep a combo alive
+const ROAD_HALF = 13;
+const FAR = -260;
+
+// ---------- Scene ----------
+const $ = id => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const cash = n => '$' + Math.round(n).toLocaleString('en-US');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xf3c088, 90, 270);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 700);
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+{ // sky gradient
+  const c = document.createElement('canvas'); c.width = 2; c.height = 256;
+  const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#3f86a8'); grad.addColorStop(.35, '#a9c4b0');
+  grad.addColorStop(.55, '#f3c088'); grad.addColorStop(1, '#f3c088');
+  g.fillStyle = grad; g.fillRect(0, 0, 2, 256);
+  scene.background = new THREE.CanvasTexture(c);
+}
+scene.add(new THREE.HemisphereLight(0xfff0d8, 0xb5713c, 0.65));
+const sunLight = new THREE.DirectionalLight(0xffe2b0, 0.85);
+sunLight.position.set(-35, 45, 10);
+sunLight.target.position.set(0, 0, -30);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+Object.assign(sunLight.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 160 });
+scene.add(sunLight, sunLight.target);
+
+const mats = {};
+const mat = color => mats[color] || (mats[color] = new THREE.MeshLambertMaterial({ color, flatShading: true }));
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const CYL = new THREE.CylinderGeometry(1, 1, 1, 14);
+const ROCK = new THREE.DodecahedronGeometry(1);
+const BALL = new THREE.SphereGeometry(1, 16, 10);
+function part(parent, geo, color, sx, sy, sz, x, y, z) {
+  const m = new THREE.Mesh(geo, mat(color));
+  m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+// ---------- Desert and motorway ----------
+part(scene, BOX, 0xdd9d58, 900, 1, 700, 0, -0.62, -200);
+part(scene, BOX, 0x4a4543, ROAD_HALF * 2, 0.1, 700, 0, -0.05, -200);
+for (const x of [-12.4, 12.4]) part(scene, BOX, 0xf6ead2, 0.2, 0.02, 700, x, 0.01, -200);
+for (const x of [-0.2, 0.2]) part(scene, BOX, 0xffc93c, 0.16, 0.02, 700, x, 0.01, -200);
+const dashes = new THREE.Group();
+scene.add(dashes);
+for (let z = 0; z < 28; z++) for (const x of [-8, -4, 4, 8])
+  part(dashes, BOX, 0xf6ead2, 0.18, 0.02, 4, x, 0.01, 20 - z * 11);
+
+for (let i = 0; i < 16; i++) { // distant flat-topped hills
+  const h = rand(14, 42), r = rand(16, 40), side = i % 2 ? 1 : -1;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r * .75, r, h, 9), new THREE.MeshBasicMaterial({ color: pick([0xc9805a, 0xd38d62, 0xbd7555]), fog: false }));
+  m.position.set(side * rand(70, 330), h / 2 - 1, rand(-330, -290));
+  scene.add(m);
+}
+
+const scenery = [];
+function placeScenery(s, z) {
+  const side = Math.random() < .5 ? -1 : 1;
+  s.position.set(side * (ROAD_HALF + 4 + Math.pow(Math.random(), 1.6) * 85 + (s.userData.pad || 0)), 0, z);
+  s.rotation.y = rand(0, 6.28);
+}
+for (let i = 0; i < 110; i++) {
+  const g = new THREE.Group(), kind = i % 11;
+  if (kind < 5) { // cactus
+    const h = rand(3, 6.5), c = pick([0x4f7d43, 0x5c8a49, 0x456f3f]);
+    part(g, CYL, c, .5, h, .5, 0, h / 2, 0);
+    part(g, BALL, c, .5, .5, .5, 0, h, 0);
+    for (const s of [-1, 1]) {
+      const y = h * rand(.4, .65), l = h * rand(.25, .4);
+      part(g, BOX, c, 1.3, .55, .55, s * .8, y, 0);
+      part(g, CYL, c, .33, l, .33, s * 1.3, y + l / 2 - .2, 0);
+    }
+  } else if (kind < 9) {
+    const r = rand(.6, 2.6);
+    part(g, ROCK, pick([0xb06a43, 0xc07a4c, 0x9c5c3d]), r, r * .7, r * 1.2, 0, r * .3, 0);
+  } else { // dune
+    const r = rand(12, 24);
+    g.userData.pad = r + 2;
+    part(g, BALL, 0xe3a863, r, rand(2, 5), r * .8, 0, -.5, 0).castShadow = false;
+  }
+  placeScenery(g, rand(FAR, 20));
+  scene.add(g); scenery.push(g);
+}
+
+// ---------- Tank ----------
+const tank = new THREE.Group(), turret = new THREE.Group();
+scene.add(tank);
+for (const s of [-1, 1]) {
+  part(tank, BOX, 0x2d2b26, .95, 1.15, 6.2, s * 1.65, .65, 0);
+  part(tank, BOX, 0x6d7440, 1.1, .16, 6.4, s * 1.65, 1.3, 0);
+  for (let i = 0; i < 5; i++) part(tank, CYL, 0x585c3c, .42, .1, .42, s * 2.15, .55, -2.3 + i * 1.15).rotation.z = Math.PI / 2;
+}
+part(tank, BOX, 0x7f8749, 2.5, 1, 5.8, 0, 1.1, 0);
+part(tank, BOX, 0x8a9250, 3, .45, 4.4, 0, 1.65, .3);
+part(tank, BOX, 0xffc93c, 3.9, .7, .35, 0, .75, -3.35);   // ram plate
+for (const s of [-.9, .9]) part(tank, CYL, 0x3a382f, .22, .8, .22, s, 1.8, 2.9);
+tank.add(turret);
+turret.position.y = 1.85;
+part(turret, CYL, 0x747c42, 1.35, .85, 1.5, 0, .42, .2);
+part(turret, CYL, 0x5f6637, .5, .25, .5, .4, .95, .5);
+const barrel = part(turret, CYL, 0x5f6637, .2, 4, .2, 0, .5, -2.8);
+barrel.rotation.x = Math.PI / 2;
+const muzzle = part(turret, CYL, 0x3a382f, .3, .6, .3, 0, .5, -4.8);
+muzzle.rotation.x = Math.PI / 2;
+
+// ---------- Traffic ----------
+const PAINT = [0xd8412f, 0x2f7fb8, 0xf2efe6, 0x3b9c8f, 0xe6813a, 0x7a4b8c, 0x30343b];
+function buildVehicle(type) {
+  const g = new THREE.Group(), glass = 0x25323a, c = type === 'gold' ? 0xffd21f : pick(PAINT);
+  const { w, len } = VEHICLES[type], F = -len / 2;   // F = front
+  if (type === 'car' || type === 'gold') {
+    part(g, BOX, c, w, .75, len, 0, .75, 0);
+    part(g, BOX, glass, w * .86, .6, len * .5, 0, 1.35, .2);
+    part(g, BOX, c, w * .8, .1, len * .42, 0, 1.68, .2);
+    if (type === 'gold') part(g, BOX, c, w, .12, .5, 0, 1.6, -F - .3);
+  } else if (type === 'van') {
+    part(g, BOX, c, w, 1.9, len * .75, 0, 1.45, len * .12);
+    part(g, BOX, c, w, 1, len * .25, 0, 1, F + len * .125);
+    part(g, BOX, glass, w * .9, .7, .1, 0, 1.9, F + len * .24);
+  } else {
+    part(g, BOX, c, w, 2.5, 2.4, 0, 1.75, F + 1.2);
+    part(g, BOX, glass, w * .9, .9, .1, 0, 2.2, F);
+    if (type === 'lorry') part(g, BOX, 0xeadfca, w, 2.9, 8, 0, 2.25, F + 6.8);
+    else {
+      const t = part(g, CYL, 0xd9dcdc, 1.35, 8, 1.35, 0, 2.2, F + 6.8);
+      t.rotation.x = Math.PI / 2;
+      part(g, BOX, 0xd8412f, w, .4, 7.6, 0, 2.2, F + 6.8);
+    }
+  }
+  for (const z of len > 8 ? [F + 1.2, 1, 4.2] : [F + .9, -F - .9]) for (const s of [-1, 1])
+    part(g, CYL, 0x1d1b1a, .42, .3, .42, s * w / 2, .42, z).rotation.z = Math.PI / 2;
+  for (const s of [-1, 1]) {
+    part(g, BOX, 0xfff3c0, .4, .22, .08, s * w * .34, .8, F - .02);
+    part(g, BOX, 0xe02a1c, .4, .22, .08, s * w * .34, .8, -F + .02);
+  }
+  return g;
+}
+function rollType() {
+  let n = Math.random() * Object.values(VEHICLES).reduce((s, v) => s + v.chance, 0);
+  for (const k in VEHICLES) if ((n -= VEHICLES[k].chance) < 0) return k;
+  return 'car';
+}
+
+// ---------- Particles ----------
+const MAXP = 500, bits = new THREE.InstancedMesh(BOX, new THREE.MeshBasicMaterial(), MAXP);
+bits.frustumCulled = false;
+const P = [], dummy = new THREE.Object3D(), tint = new THREE.Color();
+let nextP = 0;
+for (let i = 0; i < MAXP; i++) { P.push({ life: 0 }); bits.setColorAt(i, tint); }
+scene.add(bits);
+function puff(x, y, z, n, colors, power, size) {
+  for (let i = 0; i < n; i++) {
+    const k = nextP++ % MAXP, life = rand(.4, 1);
+    P[k] = { x, y, z, vx: rand(-1, 1) * power, vy: rand(.2, 1.2) * power, vz: rand(-1, 1) * power, life, max: life, size: size * rand(.5, 1.3) };
+    bits.setColorAt(k, tint.setHex(pick(colors)));
+  }
+  bits.instanceColor.needsUpdate = true;
+}
+const FIRE = [0xffe04a, 0xff9a2f, 0xff5a1f, 0x3a302b], DUST = [0xe8b678, 0xd9a062], GLASS = [0xffffff, 0xbfd9e0, 0x5b5b5b];
+
+// ---------- Sound ----------
+let audio, engineOsc, engineGain, master, noise, muted = false;
+function startAudio() {
+  if (audio) { audio.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  audio = new AC();
+  master = audio.createGain(); master.gain.value = muted ? 0 : .5; master.connect(audio.destination);
+  noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  engineOsc = audio.createOscillator(); engineOsc.type = 'sawtooth';
+  const f = audio.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220;
+  engineGain = audio.createGain(); engineGain.gain.value = 0;
+  engineOsc.connect(f).connect(engineGain).connect(master); engineOsc.start();
+}
+function boom(freq, length, vol) {
+  if (!audio) return;
+  const t = audio.currentTime, s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  s.buffer = noise; f.type = 'lowpass';
+  f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(60, t + length);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + length);
+  s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + length);
+}
+function ding(notes) {
+  if (!audio) return;
+  notes.forEach((n, i) => {
+    const t = audio.currentTime + i * .06, o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'triangle'; o.frequency.value = n;
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.2, t + .01); g.gain.exponentialRampToValueAtTime(.001, t + .2);
+    o.connect(g).connect(master); o.start(t); o.stop(t + .22);
+  });
+}
+
+// ---------- Game state ----------
+let S, state = 'menu', traffic = [], mines = [], shells = [], shake = 0;
+const keys = {};
+let best = 0;
+try { best = +localStorage.getItem('mn-best') || 0; } catch {}
+
+function reset() {
+  for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
+  traffic = []; mines = []; shells = []; shake = 0;
+  S = { money: 0, earned: 0, armour: 100, combo: 0, comboT: 0, reload: 0, speed: 34, x: -2, vx: 0, dist: 0, wrecked: 0,
+        gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: { engine: 0, cannon: 0, repair: 0 } };
+  // fill the road so there is something to hit straight away
+  LANES.forEach((_, i) => { for (let z = LANES[i][0] === S.x ? -30 : -45 - rand(0, 40); z > FAR + 40; z -= rand(35, 80)) addVehicle(i, z); });
+}
+function addVehicle(lane, z) {
+  const type = rollType(), mesh = buildVehicle(type), [x, v] = LANES[lane];
+  if (v < 0) mesh.rotation.y = Math.PI;
+  mesh.position.set(x, 0, z);
+  scene.add(mesh);
+  traffic.push({ mesh, type, v, x, ...VEHICLES[type], wreck: false, vx: 0, vy: 0, spin: [0, 0, 0], age: 0 });
+}
+// steel tank trap: sits on the lane lines and shells can't break it, so you have to steer
+function addTrap() {
+  const mesh = new THREE.Group();
+  for (const [x, y, z] of [[.8, 0, .6], [-.8, 0, .6], [0, .8, 1.57]]) {
+    const beam = part(mesh, BOX, 0xe9e4da, .38, 3.2, .38, 0, 1.1, 0);
+    beam.rotation.set(z === 1.57 ? 0 : .5, y, z === 1.57 ? 1.2 : x);
+    const band = part(beam, BOX, 0xd8261a, 1.08, .3, 1.08, 0, .22, 0);
+    band.castShadow = false;
+  }
+  mesh.position.set(pick([-8, -4, 0, 4, 8]), 0, FAR);
+  scene.add(mesh); mines.push({ mesh, trap: true });
+}
+function addMine() {
+  const mesh = new THREE.Group();
+  part(mesh, CYL, 0x2b2726, 1, .35, 1, 0, .18, 0);
+  part(mesh, CYL, 0xff2a1a, .75, .12, .75, 0, .4, 0);
+  const lamp = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: 0xff3b22 }));
+  lamp.scale.setScalar(.35); lamp.position.y = .7; mesh.add(lamp);
+  mesh.position.set(pick(LANES)[0], 0, FAR);
+  scene.add(mesh); mines.push({ mesh, lamp });
+}
+
+function popup(text, pos, bad) {
+  const v = pos.clone().project(camera);
+  if (v.z > 1) return;
+  const d = document.createElement('div');
+  d.className = bad ? 'pop bad' : 'pop'; d.textContent = text;
+  d.style.left = (v.x + 1) / 2 * innerWidth + 'px'; d.style.top = (1 - v.y) / 2 * innerHeight + 'px';
+  document.body.append(d); setTimeout(() => d.remove(), 900);
+}
+const multiplier = () => Math.min(5, 1 + Math.floor(S.combo / 4));
+function earn(n, pos) {
+  n *= multiplier();
+  S.money += n; S.earned += n;
+  popup('+' + cash(n), pos);
+}
+
+function wreck(c, how) {
+  if (c.wreck) return;
+  const p = c.mesh.position, oncoming = c.v < 0, big = c.len > 8;
+  c.wreck = true;
+  S.combo++; S.comboT = COMBO_TIME; S.wrecked++;
+  earn(c.pay * (oncoming ? 2 : 1), new THREE.Vector3(p.x, 3, p.z));
+  c.vx = (Math.sign(p.x - S.x) || pick([-1, 1])) * rand(5, 16);
+  c.vy = big ? rand(7, 11) : rand(10, 18);
+  c.v = how === 'ram' ? S.speed * rand(1.1, 1.5) : S.speed * rand(.4, .8);
+  c.spin = [rand(-6, 6), rand(-4, 4), rand(-6, 6)].map(s => big ? s * .4 : s);
+  const blast = how !== 'ram' || c.type === 'tanker';
+  puff(p.x, 1.5, p.z, blast ? 28 : 14, blast ? FIRE : GLASS, blast ? 13 : 9, blast ? .8 : .35);
+  shake = Math.max(shake, big || blast ? .8 : .45);
+  boom(blast ? 900 : 2200, blast ? .8 : .35, blast ? .9 : .6);
+  ding(c.type === 'gold' ? [880, 1109, 1319, 1760] : [988, 1319]);
+  if (how === 'ram' && big) S.speed *= .75;
+  if (c.type === 'tanker') {
+    puff(p.x, 2, p.z, 70, FIRE, 24, 1.5); shake = 1.4;
+    for (const o of traffic) if (!o.wreck && o.mesh.position.distanceTo(p) < 20) wreck(o, 'blast');
+  }
+}
+function popMine(m, hurt) {
+  const p = m.mesh.position;
+  m.dead = true;
+  puff(p.x, .8, p.z, 40, m.trap ? GLASS : FIRE, 16, m.trap ? .4 : .9);
+  boom(700, .9, 1);
+  if (hurt) {
+    S.armour -= MINE_DAMAGE; S.combo = 0; shake = 1.6; S.speed *= .6;
+    popup('-' + MINE_DAMAGE + ' armour', new THREE.Vector3(p.x, 3, p.z), true);
+  } else { shake = Math.max(shake, .5); earn(50, new THREE.Vector3(p.x, 2, p.z)); }
+}
+
+const reloadTime = () => .8 * Math.pow(.78, S.lv.cannon);
+function fire() {
+  S.reload = reloadTime();
+  const mesh = new THREE.Mesh(BALL, new THREE.MeshBasicMaterial({ color: 0xffe89a }));
+  mesh.scale.set(.32, .32, 1.1);
+  mesh.position.set(S.x, 2, -5.5);
+  scene.add(mesh); shells.push({ mesh });
+  puff(S.x, 2.3, -5.6, 12, FIRE, 6, .45);
+  shake = Math.max(shake, .3);
+  boom(1400, .4, .7);
+}
+
+const UPGRADES = {
+  engine: { label: 'Faster engine', base: 2000, grow: 1.8, max: 6 },
+  cannon: { label: 'Faster cannon', base: 2000, grow: 1.8, max: 6 },
+  repair: { label: 'Repair armour', base: 1500, grow: 1.5, max: Infinity },
+};
+const price = k => Math.round(UPGRADES[k].base * Math.pow(UPGRADES[k].grow, S.lv[k]) / 100) * 100;
+const canBuy = k => state === 'play' && S.lv[k] < UPGRADES[k].max && S.money >= price(k) && !(k === 'repair' && S.armour >= 100);
+function buy(k) {
+  if (!canBuy(k)) return;
+  S.money -= price(k); S.lv[k]++;
+  if (k === 'repair') S.armour = Math.min(100, S.armour + 50);
+  ding([523, 659, 784, 1047]);
+}
+
+// ---------- Update ----------
+function step(dt) {
+  const left = keys.ArrowLeft || keys.KeyA, right = keys.ArrowRight || keys.KeyD;
+  const gas = keys.ArrowUp || keys.KeyW, brake = keys.ArrowDown || keys.KeyS;
+  const cruise = 42 + S.lv.engine * 6;
+  const target = brake ? 26 : gas ? cruise * 1.15 : 34;   // always moving, and always faster than the cars ahead
+  S.speed += (target - S.speed) * Math.min(1, dt * (brake ? 3 : gas ? 1.6 : .8));
+  S.vx += (((right ? 1 : 0) - (left ? 1 : 0)) * 19 * Math.min(1, S.speed / 15) - S.vx) * Math.min(1, dt * 9);
+  S.x = Math.max(-11, Math.min(11, S.x + S.vx * dt));
+  S.dist += S.speed * dt;
+  S.comboT -= dt; if (S.comboT <= 0) S.combo = 0;
+  S.reload = Math.max(0, S.reload - dt);
+  if (keys.Space && S.reload === 0) fire();
+
+  // new traffic and mines
+  LANES.forEach(([, v], i) => {
+    S.gap[i] = Math.min(150, S.gap[i] - (S.speed - v) * dt);
+    if (S.gap[i] <= 0) { addVehicle(i, FAR); S.gap[i] = rand(28, 85); }
+  });
+  S.mineGap -= S.speed * dt;
+  if (S.mineGap <= 0) { Math.random() < .5 ? addTrap() : addMine(); S.mineGap = rand(.6, 1.4) * Math.max(38, 130 - S.dist / 90); }
+
+  for (const c of traffic) {
+    const p = c.mesh.position;
+    p.z += (S.speed - c.v) * dt;
+    if (c.wreck) {
+      c.age += dt; c.vy -= 26 * dt;
+      p.x += c.vx * dt; p.y += c.vy * dt;
+      c.mesh.rotation.x += c.spin[0] * dt; c.mesh.rotation.y += c.spin[1] * dt; c.mesh.rotation.z += c.spin[2] * dt;
+      if (p.y < .4 && c.vy < 0) { // bounce and skid
+        p.y = .4; c.vy *= -.4; c.v *= .6; c.vx *= .7; c.spin = c.spin.map(s => s * .6);
+        if (c.age < 2.5) puff(p.x, .5, p.z, 5, DUST, 5, .7);
+      }
+      // flying wrecks knock out other cars
+      if (c.age < 1.5 && p.y < 3) for (const o of traffic)
+        if (!o.wreck && Math.abs(o.mesh.position.x - p.x) < 2.2 && Math.abs(o.mesh.position.z - p.z) < (o.len + c.len) / 2) wreck(o, 'blast');
+    } else if (Math.abs(p.x - S.x) < c.w / 2 + 1.9 && Math.abs(p.z) < c.len / 2 + 3.3) wreck(c, 'ram');
+  }
+  for (const m of mines) {
+    const p = m.mesh.position;
+    p.z += S.speed * dt;
+    if (m.lamp) m.lamp.visible = performance.now() % 400 < 220;
+    if (!m.dead && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
+  }
+  for (const s of shells) {
+    const p = s.mesh.position, from = p.z;
+    p.z -= 170 * dt;
+    // sweep the whole path this frame, and hit whatever is nearest
+    let hit = null, hz = -Infinity;
+    const test = (o, half, len) => {
+      const q = o.mesh.position;
+      if (Math.abs(q.x - p.x) < half && q.z - len < from && q.z + len + 3 > p.z && q.z > hz) { hit = o; hz = q.z; }
+    };
+    for (const c of traffic) if (!c.wreck) test(c, c.w / 2 + .6, c.len / 2);
+    for (const m of mines) if (!m.dead && !m.trap) test(m, 1.7, 1);
+    if (hit) { s.dead = true; hit.type ? wreck(hit, 'shot') : popMine(hit, false); }
+    if (p.z < FAR + 40) s.dead = true;
+  }
+  const keep = (list, gone) => list.filter(o => { const g = gone(o); if (g) scene.remove(o.mesh); return !g; });
+  traffic = keep(traffic, c => c.mesh.position.z > 30 || c.mesh.position.z < FAR - 150 || c.age > 6);
+  mines = keep(mines, m => m.dead || m.mesh.position.z > 25);
+  shells = keep(shells, s => s.dead);
+
+  if (Math.random() < dt * S.speed) puff(S.x + pick([-1.7, 1.7]), .3, 3.2, 1, DUST, 2.5, .6);
+  tank.position.x = S.x;
+  tank.rotation.y = -S.vx * .012;
+  tank.rotation.z = -S.vx * .003;
+  tank.position.y = calm ? 0 : Math.sin(S.dist * .7) * .03;
+  turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
+
+  scroll(S.speed * dt);
+  if (S.armour <= 0) gameOver();
+}
+function scroll(d) {
+  dashes.position.z = (dashes.position.z + d) % 11;
+  for (const s of scenery) { s.position.z += d; if (s.position.z > 35) placeScenery(s, FAR - rand(0, 20)); }
+}
+function moveParticles(dt, speed) {
+  for (let i = 0; i < MAXP; i++) {
+    const p = P[i];
+    if (p.life > 0) {
+      p.life -= dt; p.vy -= 14 * dt;
+      p.x += p.vx * dt; p.y = Math.max(.1, p.y + p.vy * dt); p.z += (p.vz + speed * .6) * dt;
+      dummy.position.set(p.x, p.y, p.z); dummy.rotation.set(p.life * 7, p.life * 5, 0);
+      dummy.scale.setScalar(Math.max(0, p.size * p.life / p.max));
+    } else dummy.scale.setScalar(0);
+    dummy.updateMatrix(); bits.setMatrixAt(i, dummy.matrix);
+  }
+  bits.instanceMatrix.needsUpdate = true;
+}
+function draw() {
+  const k = calm ? 0 : shake * .45;
+  camera.position.set(S.x * .65 + rand(-k, k), 8.5 + rand(-k, k), 15);
+  camera.lookAt(S.x * .75, 1.5, -14);
+  renderer.render(scene, camera);
+}
+function hud() {
+  $('money').textContent = cash(S.money);
+  $('combo').textContent = S.combo > 1 ? `${S.combo} hit combo, x${multiplier()} money` : '';
+  $('armour').style.transform = `scaleX(${Math.max(0, S.armour) / 100})`;
+  $('armour').style.background = S.armour > 50 ? '#7fd13b' : S.armour > 25 ? '#ffc93c' : '#ff4a2f';
+  $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
+  $('speed').textContent = Math.round(S.speed * 1.4) + ' mph';
+  document.querySelectorAll('#shop button').forEach((b, i) => {
+    const k = b.dataset.up, html = `${i + 1}. ${UPGRADES[k].label}<span>${S.lv[k] >= UPGRADES[k].max ? 'Maxed out' : cash(price(k))}</span>`;
+    if (b._html !== html) b.innerHTML = b._html = html;
+    b.classList.toggle('can', canBuy(k));
+  });
+}
+
+// ---------- Screens and input ----------
+function show(title, text, button) {
+  $('title').textContent = title; $('text').textContent = text; $('go').textContent = button; $('screen').hidden = false;
+}
+function play() {
+  startAudio();
+  if (state !== 'paused') reset();
+  state = 'play'; $('screen').hidden = true; $('go').blur();
+}
+function pause() {
+  if (state !== 'play') return;
+  state = 'paused'; show('Paused', 'The motorway is waiting.', 'Press W to keep driving');
+}
+let overAt = 0;
+function gameOver() {
+  state = 'over'; overAt = performance.now();
+  puff(S.x, 2, 0, 120, FIRE, 22, 1.4); boom(500, 1, 1);
+  const record = S.earned > best;
+  if (record) { best = S.earned; try { localStorage.setItem('mn-best', best); } catch {} }
+  show('Tank destroyed', `You earned ${cash(S.earned)} and wrecked ${S.wrecked} vehicles.\n${record ? 'That is a new record!' : 'Your record is ' + cash(best) + '.'}`, 'Press W to drive again');
+}
+$('go').onclick = play;
+document.querySelectorAll('#shop button').forEach(b => b.onclick = () => { buy(b.dataset.up); b.blur(); });
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey) return;
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.repeat) return;
+  keys[e.code] = true;
+  if (e.code === 'KeyP' || e.code === 'Escape') state === 'paused' ? play() : pause();
+  if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
+  const n = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
+  if (n >= 0) buy(['engine', 'cannon', 'repair'][n]);
+  // short delay so holding fire when you die doesn't skip the results
+  if (['KeyW', 'Space', 'Enter'].includes(e.code) && state !== 'play' && performance.now() - overAt > 700) { e.preventDefault(); play(); }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; pause(); });
+
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(1 / 30, Math.max(0, (now - last) / 1000)); last = now;
+  if (state === 'play') step(dt);
+  else if (state === 'menu') scroll(14 * dt);
+  if (state !== 'paused') { moveParticles(dt, state === 'play' ? S.speed : 0); shake = Math.max(0, shake - dt * 2.4); }
+  if (engineGain) {
+    engineGain.gain.value = state === 'play' ? .16 : 0;
+    engineOsc.frequency.value = 28 + S.speed * .7;
+  }
+  draw(); hud();
+}
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
