@@ -96,6 +96,7 @@ const RAMP_WIDTH = 7;
 const LOOP_CHANCE = .3;       // how often a loop-the-loop turns up on the stunt run (0 = never, 1 = all the time)
 const LOOP_SIZE = 12;         // radius
 const LOOP_PAY = 2000;
+const LOOP_BOOST = 2;         // how many times faster the tank goes round a loop
 
 // ---------- Scene ----------
 const $ = id => document.getElementById(id);
@@ -436,9 +437,10 @@ function addLoop(z) {
   mesh.position.set(0, 0, z);
   scene.add(mesh); mines.push({ mesh, loop: true });
 }
+const loopSpeed = () => Math.min(130, Math.max(40, S.speed) * LOOP_BOOST);
 function driveLoop(dt) {   // moves the tank around the loop, and returns how far the world should scroll
   const L = S.loop, R = LOOP_SIZE, z = L.m.mesh.position.z;
-  L.a = Math.min(Math.PI * 2, L.a + Math.max(40, S.speed) / R * dt);
+  L.a = Math.min(Math.PI * 2, L.a + loopSpeed() / R * dt);
   S.x = loopX(L.a) + L.off * Math.max(0, 1 - L.a);
   const r = R - .5 * Math.sin(L.a / 2);   // slightly inside the track, so the tank's ends don't poke through
   S.y = R - r * Math.cos(L.a);
@@ -750,7 +752,7 @@ function hud() {
   $('money').textContent = cash(S.money);
   $('combo').textContent = mode === 'stunt' && S.air && S.jumpTricks ? `${S.jumpTricks} trick${S.jumpTricks > 1 ? 's' : ''}, next pays ${cash(STUNT_PAY * Math.min(STUNT_MAX, S.jumpTricks + 1) * multiplier())}` : S.combo > 1 ? `${S.combo} hit combo, x${multiplier()} money` : '';
   $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
-  $('speed').textContent = Math.round(S.speed * 1.4) + ' mph' + (mode === 'stunt' ? `, ${Math.floor(S.dist).toLocaleString('en-US')} m` : '');
+  $('speed').textContent = Math.round((S.loop ? loopSpeed() : S.speed) * 1.4) + ' mph' + (mode === 'stunt' ? `, ${Math.floor(S.dist).toLocaleString('en-US')} m` : '');
   document.querySelectorAll('#shop button').forEach((b, i) => {
     const k = b.dataset.up, html = `${i + 1}. ${UPGRADES[k].label}<span>${S.lv[k] >= UPGRADES[k].max ? 'Maxed out' : cash(price(k))}</span>`;
     if (b._html !== html) b.innerHTML = b._html = html;
@@ -814,7 +816,7 @@ function frame(now) {
   if (state !== 'paused') { moveParticles(dt, state === 'play' ? S.speed : 0); shake = Math.max(0, shake - dt * 2.4); }
   if (engineGain) {
     engineGain.gain.value = state === 'play' ? .16 : 0;
-    engineOsc.frequency.value = 28 + S.speed * .7;
+    engineOsc.frequency.value = 28 + (S.loop ? loopSpeed() : S.speed) * .7;
   }
   draw(); hud();
 }
