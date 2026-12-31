@@ -382,8 +382,9 @@ function buildRun() {   // keeps adding jumps as they come into view, forever
     const z = S.dist - S.nextJump, first = S.jumpNo === 0;
     const x = first ? 0 : pick([-8, 0, 8].filter(o => o !== S.lastRamp));
     const loopNext = ++S.sinceLoop > 3 && Math.random() < LOOP_CHANCE;
-    if (loopNext) {   // one small jump, a clear run-up, then the loop
+    if (loopNext) {   // one small jump, a clear run-up, the loop, then a red jump
       addRamp('small', x, z); addLoop(z - JUMP_GAP * 2);
+      addRamp('big', loopX(Math.PI * 2), z - JUMP_GAP * 2 - 42);   // red jump, lined up with the way out
       S.sinceLoop = 0; S.lastRamp = x; S.jumpNo++; S.nextJump += JUMP_GAP * 3;
       continue;
     }
