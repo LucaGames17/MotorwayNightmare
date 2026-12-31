@@ -384,7 +384,7 @@ function buildRun() {   // keeps adding jumps as they come into view, forever
     const loopNext = ++S.sinceLoop > 3 && Math.random() < LOOP_CHANCE;
     if (loopNext) {   // one small jump, a clear run-up, the loop, then a red jump
       addRamp('small', x, z); addLoop(z - JUMP_GAP * 2);
-      addRamp('big', loopX(Math.PI * 2), z - JUMP_GAP * 2 - 42);   // red jump, lined up with the way out
+      addRamp('big', loopX(Math.PI * 2), z - JUMP_GAP * 2 - 8);   // red jump, right at the way out
       S.sinceLoop = 0; S.lastRamp = x; S.jumpNo++; S.nextJump += JUMP_GAP * 3;
       continue;
     }
@@ -590,7 +590,9 @@ function step(dt) {
   // a loop coming up pulls the tank into line with its entrance
   const nextLoop = !S.air && !S.loop && mines.find(m => m.loop && !m.done && m.mesh.position.z > -34);
   if (nextLoop) S.x += (loopX(0) - S.x) * Math.min(1, dt * 9);
-  S.vx += (((right ? 1 : 0) - (left ? 1 : 0)) * 19 * (nextLoop || S.loop ? 0 : 1) - S.vx) * Math.min(1, dt * 9);
+  // just out of a loop: hold the camera and steering until the tank is clear of it
+  const leaving = !S.loop && mines.some(m => m.rode && m.mesh.position.z < 21);
+  S.vx += (((right ? 1 : 0) - (left ? 1 : 0)) * 19 * (nextLoop || S.loop || leaving ? 0 : 1) - S.vx) * Math.min(1, dt * 9);
   const edge = mode === 'stunt' ? ROAD_HALF - 2 : DESERT_HALF;   // no going off road on the stunt run
   if (S.loop) S.vx = 0;
   S.x += S.vx * dt;
@@ -653,10 +655,10 @@ function step(dt) {
     const p = m.mesh.position;
     p.z += move;
     if (m.lamp) m.lamp.visible = performance.now() % 400 < 220;
-    if (m.ramp && !S.air && Math.abs(p.x - S.x) < RAMP_WIDTH / 2 + 1 && rampProgress(m, 0) > .75 && rampProgress(m, 0) < 1.4) launch(m.ramp.power);
+    if (m.ramp && !S.air && !S.loop && Math.abs(p.x - S.x) < RAMP_WIDTH / 2 + 1 && rampProgress(m, 0) > .75 && rampProgress(m, 0) < 1.4) launch(m.ramp.power);
     if (m.loop && !m.done && !S.loop && p.z >= 0) {
       m.done = true;   // fly over it and you miss it
-      if (!S.air) { S.loop = { m, a: 0, off: S.x - loopX(0) }; boom(1200, .7, .5); }
+      if (!S.air) { m.rode = true; S.loop = { m, a: 0, off: S.x - loopX(0) }; boom(1200, .7, .5); }
     }
     if (m.ramp || m.loop) continue;
     if (!m.dead && S.y < 1 && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
@@ -708,7 +710,7 @@ function step(dt) {
   turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
 
   if (S.loop) { tank.rotation.x = S.loop.a; tank.rotation.z = 0; }
-  loopView = Math.max(0, Math.min(1, loopView + (S.loop || (nextLoop && nextLoop.mesh.position.z > -20) ? 2.5 : -1.6) * dt));
+  loopView = Math.max(0, Math.min(1, loopView + (S.loop || leaving || (nextLoop && nextLoop.mesh.position.z > -20) ? Math.max(2.5, S.speed / 16) : -1.6) * dt));
   scroll(move);
 }
 function scroll(d) {
