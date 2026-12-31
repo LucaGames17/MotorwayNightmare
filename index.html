@@ -72,6 +72,7 @@ const DESERT_HALF = 95;       // how far off road you can go
 const CACTUS_PAY = 50;
 const LAUNCH = 75;            // how hard rocks throw the tank upwards
 const GRAVITY = 26;
+const CAR_FLING = 50;         // how much faster than the tank a rammed car flies forwards
 const ROLL_TIME = .7;         // seconds for one barrel roll
 const ROLL_PAY = 250;
 
@@ -367,8 +368,13 @@ function wreck(c, how) {
   earn(c.pay * (oncoming ? 2 : 1), new THREE.Vector3(p.x, 3, p.z));
   c.vx = (Math.sign(p.x - S.x) || pick([-1, 1])) * rand(5, 16);
   c.vy = big ? rand(7, 11) : rand(10, 18);
-  c.v = how === 'ram' ? S.speed * rand(1.1, 1.5) : S.speed * rand(.4, .8);
+  c.v = S.speed * rand(.4, .8);
   c.spin = [rand(-6, 6), rand(-4, 4), rand(-6, 6)].map(s => big ? s * .4 : s);
+  if (how === 'ram') {   // straight ahead, tumbling nose over tail
+    c.v = S.speed + CAR_FLING * (big ? .6 : 1) * rand(.85, 1.15);
+    c.vx = rand(-2, 2);
+    c.spin = [-rand(4, 8) * (big ? .4 : 1), rand(-.6, .6), rand(-.6, .6)];
+  }
   const blast = how !== 'ram' || c.type === 'tanker';
   puff(p.x, 1.5, p.z, blast ? 28 : 14, blast ? FIRE : GLASS, blast ? 13 : 9, blast ? .8 : .35);
   shake = Math.max(shake, big || blast ? .8 : .45);
