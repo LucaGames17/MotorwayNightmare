@@ -52,7 +52,7 @@
   <p id="text"></p>
   <div id="modes">
     <button data-mode="destruction"><b>1. Destruction mode</b>Smash cars for money. Watch out for mines and steel traps.</button>
-    <button data-mode="stunt"><b>2. Stunt mode</b>A stunt run with lots of jumps. Do tricks in the air and reach the finish.</button>
+    <button data-mode="stunt"><b>2. Stunt mode</b>A stunt run with lots of jumps. Do tricks in the air for big money.</button>
   </div>
   <button id="go" hidden>Press W to keep driving</button>
   <button id="back" hidden>Change mode</button>
@@ -86,7 +86,6 @@ const FLIP_TIME = .9;         // seconds for one front flip or backflip
 const FLIP_PAY = 250;
 const STUNT_PAY = 500;        // stunt mode: 1st trick of a jump pays this, the 2nd pays double, and so on
 const STUNT_MAX = 5;          // ...up to this many times
-const RUN_LENGTH = 4000;      // how long the stunt run is
 const JUMP_GAP = 72;          // distance between jumps
 const RAMPS = {               // power = how hard it throws you upwards
   small:  { power: 28, len: 6,  tilt: .22, color: 0x3b9c8f, chance: 45 },
@@ -357,7 +356,7 @@ try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } 
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, jumps: 0, oldBest: best[mode], course: mode === 'stunt' ? planRun() : [], dist: 0, wrecked: 0,
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, jumpTricks: 0, tricks: 0, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: { engine: 0, cannon: 0, launch: 0 } };
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
   useStuntRocks(mode === 'stunt');
@@ -387,25 +386,15 @@ function addTrap() {
   scene.add(mesh); mines.push({ mesh, trap: true });
 }
 // ---------- The stunt run ----------
-function planRun() {   // a list of things to build, nearest first
-  const plan = [{ d: 70, ramp: 'medium', x: 0 }];
-  let lastX = 0;
-  for (let d = 70 + JUMP_GAP, i = 1; d < RUN_LENGTH - 60; d += JUMP_GAP, i++) {
-    const x = pick([-8, 0, 8].filter(x => x !== lastX));
-    plan.push({ d, ramp: rollFrom(RAMPS), x });
-    if (Math.random() < .45) plan.push({ d, ramp: rollFrom(RAMPS), x: pick([-8, 0, 8].filter(o => o !== x)) });
-    if (i % 2) plan.push({ d: d + 30, cars: true });   // parked cars to jump over
-    lastX = x;
-  }
-  plan.push({ d: RUN_LENGTH, finish: true });
-  return plan;
-}
-function buildRun() {   // build whatever has come into view
-  while (S.course.length && S.course[0].d - S.dist < -FAR) {
-    const { d, ramp, x, cars } = S.course.shift(), z = S.dist - d;
-    if (ramp) addRamp(ramp, x, z);
-    else if (cars) for (const [x] of LANES) addVehicle(0, z, { type: pick(['car', 'car', 'car', 'van', 'gold']), x });
-    else addFinish(z);
+function buildRun() {   // keeps adding jumps as they come into view, forever
+  while (S.nextJump - S.dist < -FAR) {
+    const z = S.dist - S.nextJump, first = S.jumpNo === 0;
+    const x = first ? 0 : pick([-8, 0, 8].filter(o => o !== S.lastRamp));
+    addRamp(first ? 'medium' : rollFrom(RAMPS), x, z);
+    if (!first && Math.random() < .45) addRamp(rollFrom(RAMPS), pick([-8, 0, 8].filter(o => o !== x)), z);
+    if (S.jumpNo % 2)   // parked cars to jump over
+      for (const [lane] of LANES) addVehicle(0, z - 30, { type: pick(['car', 'car', 'car', 'van', 'gold']), x: lane });
+    S.lastRamp = x; S.jumpNo++; S.nextJump += JUMP_GAP;
   }
 }
 function addRamp(size, x, z) {
@@ -418,16 +407,6 @@ function addRamp(size, x, z) {
   for (const s of [-1, 1]) part(mesh, BOX, 0x3b1d12, .4, height, .4, s * (RAMP_WIDTH / 2 - .4), height / 2 - .2, -ramp.len / 2 + .5);
   mesh.position.set(x, 0, z);
   scene.add(mesh); mines.push({ mesh, ramp, height });
-}
-function addFinish(z) {
-  const mesh = new THREE.Group();
-  for (const s of [-1, 1]) part(mesh, BOX, 0xd8261a, 1.2, 13, 1.2, s * 15, 6.5, 0);
-  for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) {
-    part(mesh, BOX, (i + j) % 2 ? 0x1d1b1a : 0xfff4df, 2, 1.6, .8, -15 + i * 2, 11 + j * 1.6, 0);
-    if (i > 1 && i < 14) part(mesh, BOX, (i + j) % 2 ? 0x1d1b1a : 0xfff4df, 2, .04, 2, -15 + i * 2, .03, j * 2);
-  }
-  mesh.position.z = z;
-  scene.add(mesh); mines.push({ mesh, finish: true });
 }
 function addMine() {
   const mesh = new THREE.Group();
@@ -624,7 +603,7 @@ function step(dt) {
     p.z += S.speed * dt;
     if (m.lamp) m.lamp.visible = performance.now() % 400 < 220;
     if (m.ramp && !S.air && Math.abs(p.x - S.x) < RAMP_WIDTH / 2 + 1 && rampProgress(m, 0) > .75 && rampProgress(m, 0) < 1.4) launch(m.ramp.power);
-    if (m.ramp || m.finish) continue;
+    if (m.ramp) continue;
     if (!m.dead && S.y < 1 && Math.abs(p.x - S.x) < 2.7 && Math.abs(p.z) < 3.6) popMine(m, true);
   }
   for (const s of scenery) {
@@ -649,7 +628,7 @@ function step(dt) {
     };
     if (p.y < 4.5) {
     for (const c of traffic) if (!c.wreck) test(c, c.w / 2 + .6, c.len / 2);
-    for (const m of mines) if (!m.dead && !m.trap && !m.ramp && !m.finish) test(m, 1.7, 1);
+    for (const m of mines) if (!m.dead && !m.trap && !m.ramp) test(m, 1.7, 1);
     for (const c of scenery) if (c.userData.kind === 'cactus' && !c.userData.fly) test({ mesh: c, cactus: c }, 1.5, 1);
     }
     if (hit) { s.dead = true; hit.cactus ? smashCactus(hit.cactus) : hit.type ? wreck(hit, 'shot') : popMine(hit, false); }
@@ -674,7 +653,6 @@ function step(dt) {
   turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
 
   scroll(S.speed * dt);
-  if (mode === 'stunt' && S.dist > RUN_LENGTH && !S.air) finishRun();
 }
 function scroll(d) {
   dashes.position.z = (dashes.position.z + d) % 11;
@@ -707,7 +685,7 @@ function hud() {
   $('money').textContent = cash(S.money);
   $('combo').textContent = mode === 'stunt' && S.air && S.jumpTricks ? `${S.jumpTricks} trick${S.jumpTricks > 1 ? 's' : ''}, next pays ${cash(STUNT_PAY * Math.min(STUNT_MAX, S.jumpTricks + 1) * multiplier())}` : S.combo > 1 ? `${S.combo} hit combo, x${multiplier()} money` : '';
   $('reload').style.transform = `scaleX(${1 - S.reload / reloadTime()})`;
-  $('speed').textContent = Math.round(S.speed * 1.4) + ' mph' + (mode === 'stunt' ? `, ${Math.max(0, Math.ceil((RUN_LENGTH - S.dist) / 10) * 10).toLocaleString('en-US')} m to go` : '');
+  $('speed').textContent = Math.round(S.speed * 1.4) + ' mph' + (mode === 'stunt' ? `, ${Math.floor(S.dist).toLocaleString('en-US')} m` : '');
   document.querySelectorAll('#shop button').forEach((b, i) => {
     const k = b.dataset.up, html = `${i + 1}. ${UPGRADES[k].label}<span>${S.lv[k] >= UPGRADES[k].max ? 'Maxed out' : cash(price(k))}</span>`;
     if (b._html !== html) b.innerHTML = b._html = html;
@@ -724,7 +702,6 @@ Press 1 or 2 to choose a mode.`;
 function show(title, text) {
   const menu = state === 'menu';
   $('title').textContent = title; $('text').textContent = text; $('screen').hidden = false;
-  $('go').textContent = state === 'finished' ? 'Press W for another run' : 'Press W to keep driving';
   $('modes').hidden = !menu; $('go').hidden = $('back').hidden = menu;
 }
 function play() {
@@ -737,16 +714,10 @@ function menu() { state = 'menu'; reset(); show('Motorway Nightmare', HELP); }
 function pause() {
   if (state !== 'play') return;
   state = 'paused';
-  const did = mode === 'stunt' ? `landed ${S.tricks} tricks` : `wrecked ${S.wrecked} vehicles`;
+  const did = mode === 'stunt' ? `landed ${S.tricks} tricks over ${Math.floor(S.dist).toLocaleString('en-US')} m` : `wrecked ${S.wrecked} vehicles`;
   show('Paused', `You have earned ${cash(S.earned)} and ${did}.\nYour ${mode} mode record is ${cash(best[mode])}.`);
 }
-function finishRun() {
-  state = 'finished';
-  ding([523, 659, 784, 1047, 1319]);
-  show('Run complete', `You earned ${cash(S.earned)} with ${S.tricks} tricks from ${S.jumps} jumps.\n${S.earned > S.oldBest ? 'That is a new record!' : 'Your record is ' + cash(best.stunt) + '.'}`);
-}
-const carryOn = () => state === 'finished' ? start('stunt') : play();
-$('go').onclick = carryOn;
+$('go').onclick = play;
 $('back').onclick = menu;
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => start(b.dataset.mode));
 document.querySelectorAll('#shop button').forEach(b => b.onclick = () => { buy(b.dataset.up); b.blur(); });
@@ -763,8 +734,8 @@ addEventListener('keydown', e => {
   const n = ['Digit1', 'Digit2'].indexOf(e.code);
   if (n >= 0 && state === 'menu') start(['destruction', 'stunt'][n]);
   else if (n >= 0) buy(['engine', $('second').dataset.up][n]);
-  // W carries on after a pause or a finished run; so do Space and Enter, unless a button has focus and will handle them itself
-  if ((state === 'paused' || state === 'finished') && (e.code === 'KeyW' || (['Space', 'Enter'].includes(e.code) && e.target.tagName !== 'BUTTON'))) { e.preventDefault(); carryOn(); }
+  // W carries on after a pause; so do Space and Enter, unless a button has focus and will handle them itself
+  if (state === 'paused' && (e.code === 'KeyW' || (['Space', 'Enter'].includes(e.code) && e.target.tagName !== 'BUTTON'))) { e.preventDefault(); play(); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; pause(); });
