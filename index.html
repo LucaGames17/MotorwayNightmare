@@ -152,10 +152,18 @@ const CAR_FLING = 40;         // how much faster than the tank a rammed car flie
 const WRECK_TIME = .6;        // seconds a wrecked car stays after it lands
 const FUEL_EACH = .75;        // seconds of boost in each canister
 const FUEL_MAX = 3;           // the most you can store
-const ROLL_TIME = .7;         // seconds for one barrel roll
-const ROLL_PAY = 250;
-const FLIP_TIME = .9;         // seconds for one front flip or backflip
-const FLIP_PAY = 250;
+const TRICK_PAY = 250;        // times the trick's worth
+const TRICKS = {              // key: seconds it takes, and how many turns: flip (- is forwards), spin and roll
+  KeyQ: { name: 'Barrel roll',        time: .7,  flip: 0,  spin: 0, roll: 1, worth: 1 },
+  KeyE: { name: 'Front flip',         time: .9,  flip: -1, spin: 0, roll: 0, worth: 1 },
+  KeyR: { name: 'Backflip',           time: .9,  flip: 1,  spin: 0, roll: 0, worth: 1 },
+  KeyF: { name: '360 spin',           time: .7,  flip: 0,  spin: 1, roll: 0, worth: 1 },
+  KeyC: { name: 'Corkscrew',          time: 1,   flip: 0,  spin: 1, roll: 1, worth: 1.5 },
+  KeyZ: { name: 'Double barrel roll', time: 1.1, flip: 0,  spin: 0, roll: 2, worth: 1.5 },
+  KeyX: { name: 'Double front flip',  time: 1.4, flip: -2, spin: 0, roll: 0, worth: 2 },
+  KeyV: { name: 'Double backflip',    time: 1.4, flip: 2,  spin: 0, roll: 0, worth: 2 },
+  KeyT: { name: 'Tornado',            time: 1.3, flip: 0,  spin: 3, roll: 0, worth: 2 },
+};
 const STUNT_PAY = 500;        // stunt mode: 1st trick of a jump pays this, the 2nd pays double, and so on
 const STUNT_MAX = 5;          // ...up to this many times
 const JUMP_GAP = 72;          // distance between jumps
@@ -527,7 +535,7 @@ try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } 
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0; loopView = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, lean: 0, hill: 0, climbed: 0, glide: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, doing: [], pitch: 0, lean: 0, hill: 0, climbed: 0, glide: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: mode === 'race' ? { engine: 0, cannon: 0, launch: 0 } : { ...levels } };   // races are fair: no upgrades
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
   kerbs.visible = hills.visible = mode !== 'destruction'; mountains.visible = !hills.visible;
@@ -725,28 +733,26 @@ function smashCactus(s) {
 }
 function launch(power = LAUNCH) {
   S.air = true; S.glide = 0; S.vy = power * (1 + .05 * S.lv.launch); S.jumpTricks = 0; S.jumps++;
-  popup('Launched! Do a trick: Q, E or R', new THREE.Vector3(S.x, S.y + 4, 0));
+  popup('Launched! Do a trick!', new THREE.Vector3(S.x, S.y + 4, 0));
   puff(S.x, S.y + 1, -2, 50, [0xb06a43, 0xc07a4c, 0xe8b678], 16, .9);
   shake = 1.3; boom(900, .8, 1);
 }
-function barrelRoll() {
-  if (state !== 'play' || !S.air || S.roll > 0) return;
-  S.roll = ROLL_TIME;
+function trick(key) {   // you can mix tricks, as long as they turn the tank in different directions
+  const t = TRICKS[key];
+  if (state !== 'play' || !S.air || S.doing.some(d => (d.t.flip && t.flip) || (d.t.spin && t.spin) || (d.t.roll && t.roll))) return;
+  S.doing.push({ t, left: t.time });
   boom(3000, .5, .35);
 }
-function finishTrick(pay) {
+function finishTrick(t) {
   S.jumpTricks++; S.tricks++;
-  if (mode === 'race') { S.boost = Math.max(S.boost, 0) + TRICK_BOOST; popup('Boost!', new THREE.Vector3(S.x, S.y + 4, 0)); }
-  earn(mode === 'stunt' ? STUNT_PAY * Math.min(STUNT_MAX, S.jumpTricks) : pay, new THREE.Vector3(S.x, S.y + 4, 0));
+  popup(t.name + '!', new THREE.Vector3(S.x, S.y + 7, 0));
+  if (mode === 'race') { S.boost = Math.max(S.boost, 0) + TRICK_BOOST * t.worth; popup('Boost!', new THREE.Vector3(S.x, S.y + 4, 0)); }
+  earn(t.worth * (mode === 'stunt' ? STUNT_PAY * Math.min(STUNT_MAX, S.jumpTricks) : TRICK_PAY), new THREE.Vector3(S.x, S.y + 4, 0));
   ding([784, 1175]);
 }
-function flip(dir) {   // -1 = front flip, 1 = backflip
-  if (state !== 'play' || !S.air || S.flip > 0) return;
-  S.flip = FLIP_TIME; S.flipDir = dir;
-  boom(3000, .5, .35);
-}
+const turned = way => S.doing.reduce((sum, d) => sum + d.t[way] * (1 - d.left / d.t.time) * Math.PI * 2, 0);   // how far tricks have turned the tank
 function land() {
-  S.roll = S.flip = 0;   // tricks you don't finish don't pay
+  S.doing = [];   // tricks you don't finish don't pay
   const soft = S.glide ? .35 : 1;   // coming off a hill is a gentler landing
   S.air = false; S.glide = 0; S.vy = 0; shake = Math.max(shake, 1.5 * soft);
   puff(S.x, S.y + .5, 0, 70 * soft, DUST, 18 * soft, 1.1); boom(500, soft, soft);
@@ -832,12 +838,8 @@ function step(dt) {
   S.hill = hill;
   if (S.loop) { /* driveLoop has placed the tank */ }
   else if (S.air) {
-    if (S.roll > 0 && (S.roll -= dt) <= 0) {
-      S.roll = 0; finishTrick(ROLL_PAY);
-    }
-    if (S.flip > 0 && (S.flip -= dt) <= 0) {
-      S.flip = 0; finishTrick(FLIP_PAY);
-    }
+    for (const d of S.doing) if ((d.left -= dt) <= 0) finishTrick(d.t);
+    S.doing = S.doing.filter(d => d.left > 0);
     S.vy -= (S.glide || GRAVITY) * dt; S.y += S.vy * dt;
     if (S.vy < 0 && S.y <= ground) { S.y = ground; land(); }
   } else S.y += (ground - S.y) * Math.min(1, dt * 22);
@@ -951,15 +953,15 @@ function step(dt) {
   const offRoad = Math.abs(S.x) > ROAD_HALF;
   if (!S.air && !S.loop && Math.random() < dt * S.speed * (offRoad ? 2 : 1)) puff(S.x + pick([-1.7, 1.7]), S.y + .3, 3.2, 1, DUST, 2.5, .6);
   tank.position.x = S.x;
-  tank.rotation.y = -S.vx * .012;
+  tank.rotation.y = -S.vx * .012 + turned('spin');
   const across = S.air || S.loop ? 0 : Math.atan((hillHeight(S.x + 1.65, 0) - hillHeight(S.x - 1.65, 0)) / 3.3);
   S.lean += (across - S.lean) * Math.min(1, dt * 12);
-  tank.rotation.z = S.lean - S.vx * .003 - (S.roll > 0 ? (1 - S.roll / ROLL_TIME) * Math.PI * 2 : 0);
+  tank.rotation.z = S.lean - S.vx * .003 - turned('roll');
   tank.position.y = S.y + (calm || S.air ? 0 : Math.sin(S.dist * .7) * (offRoad ? .1 : .03));
   // tilt with the hills on the ground, stay level in the air
   const slope = S.air ? 0 : Math.atan((groundHeight(S.x, -2.5) - groundHeight(S.x, 2.5)) / 5);
   S.pitch += (slope - S.pitch) * Math.min(1, dt * 12);
-  tank.rotation.x = S.pitch + (S.flip > 0 ? S.flipDir * (1 - S.flip / FLIP_TIME) * Math.PI * 2 : 0);
+  tank.rotation.x = S.pitch + turned('flip');
   turret.position.z = S.reload > 0 ? .5 * Math.pow(S.reload / reloadTime(), 4) : 0;   // recoil
 
   if (S.loop) { tank.rotation.x = S.loop.a; tank.rotation.z = 0; }
@@ -1047,11 +1049,13 @@ function hud() {
 }
 
 // ---------- Screens and input ----------
+const TRICK_HELP = 'Tricks in the air: ' + Object.entries(TRICKS).map(([key, t]) => `${key.slice(3)} ${t.name.toLowerCase()}`.replace(/ /g, '\u00a0')).join(', ') + '.';
 const HELP = `Click a mode, or press 1, 2 or 3.
 
 Hold W to drive faster. A and D to steer, S to slow down. Space to shoot.
 Collect blue canisters to store boost, then hold Shift to use it.
-Ramps and rocks launch you into the sky. In the air: Q barrel roll, E front flip, R backflip.
+Ramps and rocks launch you into the sky. 
+${TRICK_HELP}
 P to pause. M to mute.`;
 function show(title, text) {
   const menu = state === 'menu';
@@ -1083,7 +1087,7 @@ function pause() {
   if (mode === 'race') return racePause();
   state = 'paused';
   const did = mode === 'stunt' ? `landed ${S.tricks} tricks over ${Math.floor(S.dist).toLocaleString('en-US')} m` : `wrecked ${S.wrecked} vehicles`;
-  show('Paused', `You have earned ${cash(S.earned)} and ${did}.\nYour ${mode} mode record is ${cash(best[mode])}.`);
+  show('Paused', `You have earned ${cash(S.earned)} and ${did}.\nYour ${mode} mode record is ${cash(best[mode])}.\n\n${TRICK_HELP}`);
 }
 $('go').onclick = () => state === 'raceover' ? raceAgain() : state === 'upgrade' ? drive() : play();
 $('back').onclick = $('leave').onclick = menu;
@@ -1095,9 +1099,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (state === 'shop' && e.code === 'Escape') return menu();
   if (e.code === 'KeyP' || e.code === 'Escape') state === 'paused' ? play() : pause();
-  if (e.code === 'KeyQ') barrelRoll();
-  if (e.code === 'KeyE') flip(-1);
-  if (e.code === 'KeyR') flip(1);
+  if (TRICKS[e.code]) trick(e.code);
   if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
   const n = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
   if (n >= 0 && state === 'menu') start(['destruction', 'stunt', 'race'][n]);

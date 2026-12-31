@@ -305,24 +305,25 @@ function raceFrame(real) {
       const l = r.last, ago = Math.min(.5, (performance.now() - r.at) / 1000), k = Math.min(1, real * 12);
       r.d += l.v * real; r.d += (l.d + l.v * ago - r.d) * k;
       r.x += (l.x - r.x) * k; r.y += (l.y - r.y) * k; r.v = l.v;
-      for (const q of ['rx', 'rz']) r[q] = Math.abs(l[q] - r[q]) > 3 ? l[q] : r[q] + (l[q] - r[q]) * k;
+      r.ry = r.ry || 0;
+      for (const q of ['rx', 'ry', 'rz']) if (l[q] !== undefined) r[q] = Math.abs(l[q] - r[q]) > 3 ? l[q] : r[q] + (l[q] - r[q]) * k;
     }
     const z = S.dist - r.d;
     const seen = z > FAR && z < 30 && !away(r) && r.out === null;
     r.mesh.visible = seen && !blink(r); r.label.visible = seen && z > -120;
     r.label.position.set(r.x, r.y + 4.6, z);
     r.mesh.position.set(r.x, r.y, z);
-    r.mesh.rotation.set(r.rx, -(r.vx || 0) * .012, r.rz);
+    r.mesh.rotation.set(r.rx, (r.ry || 0) - (r.vx || 0) * .012, r.rz);
   }
 
   R.sent += real;
   if (room && R.online && R.sent > 1 / 15) {
     R.sent = 0;
-    const turned = v => Math.round(v * 100) / 100;
-    const report = (r, rx, rz, v) => send({ t: 's', slot: r.slot, d: turned(r.d), x: turned(r.x), y: turned(r.y), rx: turned(rx), rz: turned(rz), v: turned(v), f: r.finish, l: r.lives, o: r.out, k: r.kind === 'me' ? look.topper : 'none' });
+    const turned = v => Math.round(v * 100) / 100, angle = a => turned(Math.atan2(Math.sin(a), Math.cos(a)));
+    const report = (r, rx, ry, rz, v) => send({ t: 's', slot: r.slot, d: turned(r.d), x: turned(r.x), y: turned(r.y), rx: angle(rx), ry: angle(ry), rz: angle(rz), v: turned(v), f: r.finish, l: r.lives, o: r.out, k: r.kind === 'me' ? look.topper : 'none' });
     readMe();
-    report(R.me, tank.rotation.x, tank.rotation.z, state === 'play' && R.clock > 0 ? S.speed : 0);
-    if (room.host) for (const r of R.racers) if (r.kind === 'bot') report(r, 0, 0, R.clock > 0 ? r.v : 0);
+    report(R.me, tank.rotation.x, tank.rotation.y, tank.rotation.z, state === 'play' && R.clock > 0 ? S.speed : 0);
+    if (room.host) for (const r of R.racers) if (r.kind === 'bot') report(r, 0, 0, 0, R.clock > 0 ? r.v : 0);
   }
   R.shown += real;
   if (state === 'raceover' && R.shown > .25) { R.shown = 0; showResults(); }
@@ -419,7 +420,7 @@ function friendMoved(slot, m) {   // never trust what arrives: keep every number
   const r = R && R.online && R.racers[slot];
   if (!r || ours(r)) return;
   r.at = performance.now(); r.left = false;
-  r.last = { d: number(m.d, 0, RACE_LENGTH + 500), x: number(m.x, -12, 12), y: number(m.y, 0, 200), rx: number(m.rx, -10, 10), rz: number(m.rz, -10, 10), v: number(m.v, 0, 150) };
+  r.last = { d: number(m.d, 0, RACE_LENGTH + 500), x: number(m.x, -12, 12), y: number(m.y, 0, 200), rx: number(m.rx, -10, 10), ry: number(m.ry, -10, 10), rz: number(m.rz, -10, 10), v: number(m.v, 0, 150) };
   if (typeof m.k === 'string' && m.k !== r.topper) wearTopper(r.mesh, r.topper = m.k);
   const lives = Math.round(number(m.l, 0, LIVES));
   if (lives < r.lives) { r.lives = lives; r.safe = SAFE_TIME; drawLives(r); }
