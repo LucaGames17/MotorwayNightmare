@@ -142,7 +142,7 @@ const FAR = -260;
 const DESERT_HALF = 95;       // how far off road you can go
 const MOUNTAIN_HEIGHT = 170;  // the tallest mountains in destruction mode
 const HILL_HEIGHT = 12;       // the tallest hills in the desert beside the road
-const HILL_JUMP = 16;         // how hard hilltops throw the tank upwards (going faster adds more)
+const HILL_FLOAT = .011;     // how quickly the tank drops after a hill (lower = floats further)
 const HILL_JUMP_MPH = 40;     // you must be going at least this fast to jump off a hill
 const CACTUS_PAY = 50;
 const LAUNCH = 45;            // how hard rocks throw the tank upwards
@@ -527,7 +527,7 @@ try { for (const m in best) best[m] = +localStorage.getItem(bestKey[m]) || 0; } 
 function reset() {
   for (const o of [...traffic, ...mines, ...shells]) scene.remove(o.mesh);
   traffic = []; mines = []; shells = []; shake = 0; loopView = 0;
-  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, lean: 0, hill: 0, climbed: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
+  S = { money: 0, earned: 0, combo: 0, comboT: 0, reload: 0, speed: 34, x: mode === 'stunt' ? 0 : -2, vx: 0, y: 0, vy: 0, air: false, roll: 0, flip: 0, flipDir: 0, pitch: 0, lean: 0, hill: 0, climbed: 0, glide: 0, jumpTricks: 0, tricks: 0, boost: 0, fuel: 0, fuelGap: 60, boosting: false, jumps: 0, nextJump: 70, jumpNo: 0, lastRamp: 0, sinceLoop: 0, loop: null, dist: 0, wrecked: 0,
         gap: LANES.map(() => rand(0, 40)), mineGap: 150, lv: mode === 'race' ? { engine: 0, cannon: 0, launch: 0 } : { ...levels } };   // races are fair: no upgrades
   tank.position.set(S.x, 0, 0); tank.rotation.set(0, 0, 0);
   kerbs.visible = hills.visible = mode !== 'destruction'; mountains.visible = !hills.visible;
@@ -724,7 +724,7 @@ function smashCactus(s) {
   boom(1600, .25, .5);
 }
 function launch(power = LAUNCH) {
-  S.air = true; S.vy = power * (1 + .05 * S.lv.launch); S.jumpTricks = 0; S.jumps++;
+  S.air = true; S.glide = 0; S.vy = power * (1 + .05 * S.lv.launch); S.jumpTricks = 0; S.jumps++;
   popup('Launched! Do a trick: Q, E or R', new THREE.Vector3(S.x, S.y + 4, 0));
   puff(S.x, S.y + 1, -2, 50, [0xb06a43, 0xc07a4c, 0xe8b678], 16, .9);
   shake = 1.3; boom(900, .8, 1);
@@ -747,8 +747,9 @@ function flip(dir) {   // -1 = front flip, 1 = backflip
 }
 function land() {
   S.roll = S.flip = 0;   // tricks you don't finish don't pay
-  S.air = false; S.vy = 0; shake = 1.5;
-  puff(S.x, S.y + .5, 0, 70, DUST, 18, 1.1); boom(500, 1, 1);
+  const soft = S.glide ? .35 : 1;   // coming off a hill is a gentler landing
+  S.air = false; S.glide = 0; S.vy = 0; shake = Math.max(shake, 1.5 * soft);
+  puff(S.x, S.y + .5, 0, 70 * soft, DUST, 18 * soft, 1.1); boom(500, soft, soft);
   // squash anything near the landing spot
   for (const c of traffic) if (!c.wreck && Math.abs(c.mesh.position.x - S.x) < 7 && Math.abs(c.mesh.position.z) < 10) wreck(c, 'ram');
 }
@@ -820,11 +821,13 @@ function step(dt) {
   if (!S.air && !S.loop) {
     S.y += hill - S.hill;   // stick to the hills, even at full speed
     S.climbed += Math.max(0, hill - S.hill);
-    const rise = (hillHeight(S.x, -move - 1) - hillHeight(S.x, -move + 1)) / 2;   // slope ahead
-    if (rise < .06) {   // at the top: take off if it was a real climb and the tank is fast enough
-      if (S.climbed > 2.5 && S.speed * 1.4 >= HILL_JUMP_MPH) launch(HILL_JUMP + S.speed * .2);
-      S.climbed = 0;
-    }
+    const ahead = hillHeight(S.x, -move - 1), behind = hillHeight(S.x, -move + 1);
+    const rise = (ahead - behind) / 2, bend = ahead - 2 * hill + behind;   // slope, and how sharply it curves away
+    // no push: the tank only leaves the ground where the hill drops away faster than the tank falls
+    const fall = Math.min(GRAVITY, HILL_FLOAT * S.speed * S.speed);   // floats more when slow, so 40 mph is enough
+    if (S.climbed > 2.5 && S.speed * 1.4 >= HILL_JUMP_MPH && bend * S.speed * S.speed < -fall) {
+      S.air = true; S.glide = fall; S.vy = rise * S.speed; S.jumpTricks = 0; S.jumps++; S.climbed = 0;
+    } else if (rise < -.05) S.climbed = 0;
   } else S.climbed = 0;
   S.hill = hill;
   if (S.loop) { /* driveLoop has placed the tank */ }
@@ -835,7 +838,7 @@ function step(dt) {
     if (S.flip > 0 && (S.flip -= dt) <= 0) {
       S.flip = 0; finishTrick(FLIP_PAY);
     }
-    S.vy -= GRAVITY * dt; S.y += S.vy * dt;
+    S.vy -= (S.glide || GRAVITY) * dt; S.y += S.vy * dt;
     if (S.vy < 0 && S.y <= ground) { S.y = ground; land(); }
   } else S.y += (ground - S.y) * Math.min(1, dt * 22);
   S.comboT -= dt; if (S.comboT <= 0) S.combo = 0;
