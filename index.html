@@ -26,16 +26,16 @@
     pointer-events: none; transform: translate(-50%, -50%); animation: pop .9s ease-out forwards; }
   .pop.bad { color: #ff5a3c; }
   @keyframes pop { to { transform: translate(-50%, -130px); opacity: 0; } }
-  #screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  #screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto;
     text-align: center; padding: 20px; background: rgba(59, 29, 18, .72); }
   #screen[hidden] { display: none; }
   h1 { font-size: clamp(44px, 9vw, 110px); line-height: .9; margin: 0 0 18px; font-weight: 800; color: #ffe04a; }
   #screen p { font-size: 22px; line-height: 1.45; margin: 0 0 24px; max-width: 34em; white-space: pre-line; }
   #go { background: #ff7a2f; color: #2a120a; font-size: 28px; font-weight: 800; padding: 14px 40px; }
   #go:hover, #modes button:hover, #back:hover { background: #ffe04a; color: #2a120a; }
-  #modes { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-bottom: 24px; }
-  #modes button { background: #ff7a2f; color: #2a120a; width: 320px; padding: 18px 20px; font-size: 19px; line-height: 1.35; }
-  #modes b { display: block; font-size: 30px; font-weight: 800; margin-bottom: 4px; }
+  #modes { display: grid; grid-template-columns: repeat(3, minmax(0, 320px)); justify-content: center; gap: 14px; width: 100%; margin: 6px 0 24px; }
+  #modes button { background: #ff7a2f; color: #2a120a; padding: 18px 14px; font-size: 19px; line-height: 1.35; }
+  #modes b { display: block; font-size: clamp(20px, 2.9vw, 30px); font-weight: 800; margin-bottom: 4px; }
   #back { background: #3b1d12; color: #fff4df; font-size: 20px; font-weight: 600; padding: 10px 24px; margin-top: 14px; }
   #modes[hidden], #go[hidden], #back[hidden], #lobby[hidden], #lobby [hidden] { display: none; }
   #lobbyStart { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 14px; }
@@ -47,6 +47,8 @@
   #codeBox::placeholder { text-transform: none; color: #7a5a48; }
   #roomCode { font-size: 84px; line-height: 1; font-weight: 800; letter-spacing: .12em; margin: -8px -.12em 16px 0; color: #ffe04a; user-select: text; }
   #big { top: 24%; left: 0; right: 0; text-align: center; font-size: clamp(60px, 11vw, 130px); font-weight: 800; color: #ffe04a; }
+  @media (max-width: 560px) { #modes { grid-template-columns: minmax(0, 320px); } }
+  @media (max-height: 620px) { #screen h1 { font-size: clamp(36px, 7vw, 64px); margin-bottom: 10px; } #screen p { font-size: 18px; margin-bottom: 14px; } #modes button { padding: 12px; font-size: 16px; } }
   button:focus-visible { outline: 3px solid #fff4df; outline-offset: 3px; }
 </style>
 </head>
@@ -59,12 +61,12 @@
 </div>
 <div id="screen">
   <h1 id="title">Motorway Nightmare</h1>
-  <p id="text"></p>
   <div id="modes">
     <button data-mode="destruction"><b>1. Destruction mode</b>Smash cars for money. Watch out for mines and steel traps.</button>
     <button data-mode="stunt"><b>2. Stunt mode</b>An endless run of jumps and loop-the-loops. Do tricks in the air for big money.</button>
     <button data-mode="race"><b>3. Race mode</b>Race your friends online. Bots fill any empty places.</button>
   </div>
+  <p id="text"></p>
   <div id="lobby" hidden>
     <div id="lobbyStart">
       <button id="botsBtn">Race bots</button>
@@ -796,11 +798,11 @@ function hud() {
 }
 
 // ---------- Screens and input ----------
-const HELP = `Hold W to drive faster. A and D to steer, S to slow down. Space to shoot.
-Ramps and rocks launch you into the sky. In the air: Q barrel roll, E front flip, R backflip.
-1 and 2 to buy upgrades. P to pause. M to mute.
+const HELP = `Click a mode, or press 1, 2 or 3.
 
-Press 1, 2 or 3 to choose a mode.`;
+Hold W to drive faster. A and D to steer, S to slow down. Space to shoot.
+Ramps and rocks launch you into the sky. In the air: Q barrel roll, E front flip, R backflip.
+1 and 2 to buy upgrades. P to pause. M to mute.`;
 function show(title, text) {
   const menu = state === 'menu';
   $('title').textContent = title; $('text').textContent = text; $('screen').hidden = false;
