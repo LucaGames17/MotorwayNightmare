@@ -93,7 +93,8 @@ const RAMPS = {               // power = how hard it throws you upwards
   big:    { power: 42, len: 12, tilt: .34, color: 0xd8261a, chance: 17 },
 };
 const RAMP_WIDTH = 7;
-const LOOP_CHANCE = .3;       // how often a loop-the-loop turns up on the stunt run (0 = never, 1 = all the time)
+const LOOP_GAP = 8;           // at least this many jumps between loop-the-loops
+const LOOP_CHANCE = .15;      // after that, the chance of a loop at each jump (0 = never, 1 = always)
 const LOOP_SIZE = 12;         // radius
 const LOOP_PAY = 2000;
 const LOOP_BOOST = 2;         // how many times faster the tank goes round a loop
@@ -382,7 +383,7 @@ function buildRun() {   // keeps adding jumps as they come into view, forever
   while (S.nextJump - S.dist < -FAR) {
     const z = S.dist - S.nextJump, first = S.jumpNo === 0;
     const x = first ? 0 : pick([-8, 0, 8].filter(o => o !== S.lastRamp));
-    const loopNext = ++S.sinceLoop > 3 && Math.random() < LOOP_CHANCE;
+    const loopNext = ++S.sinceLoop > LOOP_GAP && Math.random() < LOOP_CHANCE;
     if (loopNext) {   // one small jump, a clear run-up, the loop, then a red jump
       addRamp('small', x, z); addLoop(z - JUMP_GAP * 2);
       addRamp('big', loopX(Math.PI * 2), z - JUMP_GAP * 2 - 8);   // red jump, right at the way out
